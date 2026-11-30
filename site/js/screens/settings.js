@@ -147,11 +147,11 @@ export function mountSetup(view) {
     } else {
       hero = h('div', { class: 'setup-hero' }, h('h1', {}, 'One Chrome setting to turn on'), h('p', { class: 'lede' }, 'The WH-C06 broadcasts its weight instead of connecting, and Chrome only lets web apps listen to broadcasts with an experimental feature switched on.'));
     }
-    view.replaceChildren(
+    view.replaceChildren(...[
       h('header', { class: 'screen-head' }, h('a', { class: 'back-btn', href: '#settings' }, '‹ Settings')),
       hero,
       h('ul', { class: 'checks' },
-        check(s.android && s.chrome, 'Chrome on Android', s.android && s.chrome ? null : 'Other browsers (Samsung Internet, Firefox, iOS) cannot read the scale.'),
+        check(s.chrome, s.android ? 'Chrome on Android' : 'Chrome', !s.chrome ? 'Other browsers (Samsung Internet, Firefox, iOS) cannot read the scale.' : s.android ? null : 'Desktop Chrome works for testing. Force is designed for Android phones.'),
         check(s.secure, 'Secure page (https)'),
         check(s.bluetooth, 'Web Bluetooth', s.bluetooth ? null : 'Turned off or not supported in this browser.'),
         check(s.scanning, 'Advertisement scanning', s.scanning ? (s.watch ? 'watchAdvertisements available' : 'requestLEScan available') : 'Needs the experimental flag below.')),
@@ -161,7 +161,7 @@ export function mountSetup(view) {
         s.ok ? h('button', { class: 'btn ghost wide', onclick: () => connectScale().then(() => (location.hash = '#pull')) }, 'Connect scale') : null,
         h('button', { class: 'btn ghost wide', onclick: () => { settings.set('simulator', true); source.startSim(); location.hash = '#pull'; } }, 'Try the simulator')),
       h('button', { class: 'link-btn', onclick: () => info('Why a flag?', 'Normal Bluetooth gadgets connect and stream data. This scale never accepts a connection: it shouts its weight in the short “advertisement” packets every Bluetooth device sends. Chrome’s API for reading those packets (watchAdvertisements) is still marked experimental, so it is behind a flag.') }, 'Why is this needed?'),
-    );
+    ].filter(Boolean));
   };
   render();
 }
