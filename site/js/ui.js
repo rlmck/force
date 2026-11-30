@@ -1,0 +1,429 @@
+// DOM helpers, formatting, gauge, charts, dialogs.
+import { KG_TO_N } from './core.js';
+import { settings } from './store.js';
+
+export function h(tag, attrs = {}, ...children) {
+  const el = document.createElementNS(tag.startsWith('svg:') ? 'http://www.w3.org/2000/svg' : 'http://www.w3.org/1999/xhtml', tag.replace('svg:', ''));
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') el.setAttribute('class', v);
+    else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
+    else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2), v);
+    else if (k === 'html') el.innerHTML = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children.flat()) if (c != null && c !== false) el.append(c.nodeType ? c : document.createTextNode(String(c)));
+  return el;
+}
+
+// ---- formatting --------------------------------------------------------------------------------
+export const unit = () => (settings.get('units') === 'N' ? 'N' : 'kg');
+export function force(kg, { digits } = {}) {
+  if (kg == null || !Number.isFinite(kg)) return '—';
+  if (unit() === 'N') return Math.round(kg * KG_TO_N).toString();
+  return kg.toFixed(digits ?? 1);
+}
+export const forceU = (kg) => (kg == null ? '—' : `${force(kg)} ${unit()}`);
+export const pct = (x, d = 0) => (x == null || !Number.isFinite(x) ? '—' : `${x.toFixed(d)} %`);
+export function dateTime(ms) {
+  const d = new Date(ms);
+  return d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }) + ', ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+}
+export function clock(s) {
+  s = Math.max(0, Math.ceil(s));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+// ---- icons -------------------------------------------------------------------------------------
+const ICONS = {
+  pull: 'M12 3v10m0 0-4-4m4 4 4-4M5 20h14',
+  cf: 'M3 17l4-6 4 3 4-8 6 11M3 21h18',
+  history: 'M12 7v5l3 2M3.5 12a8.5 8.5 0 1 0 2.5-6M3 3v4h4',
+  settings: 'M4 7h10M18 7h2M4 17h4M12 17h8M14 4v6M8 14v6',
+  info: 'M12 16v-5m0-3h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z',
+  share: 'M12 15V3m0 0-4 4m4-4 4 4M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6',
+  trash: 'M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3',
+  back: 'M15 5l-7 7 7 7',
+  chevron: 'M9 5l7 7-7 7',
+  bt: 'M7 7l10 10-5 4V3l5 4L7 17',
+};
+export function icon(name, size = 22) {
+  return h('svg:svg', { viewBox: '0 0 24 24', width: size, height: size, fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, h('svg:path', { d: ICONS[name] }));
+}
+
+// ---- toast & dialogs ---------------------------------------------------------------------------
+export function toast(text, ms = 2200) {
+  const el = h('div', { class: 'toast', role: 'status' }, text);
+  document.body.append(el);
+  requestAnimationFrame(() => el.classList.add('show'));
+  setTimeout(() => { el.classList.remove('show'); setTimeout(() => el.remove(), 300); }, ms);
+}
+
+/** Bottom sheet. buttons: [{label, value, kind}] → resolves to the chosen value (or null on dismiss). */
+export function sheet({ title, body, buttons = [{ label: 'OK', value: true, kind: 'primary' }] }) {
+  return new Promise((resolve) => {
+    const close = (v) => {
+      wrap.classList.remove('show');
+      setTimeout(() => wrap.remove(), 250);
+      resolve(v);
+    };
+    const wrap = h('div', { class: 'sheet-wrap', onclick: (e) => e.target === wrap && close(null) },
+      h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+        h('h2', {}, title),
+        typeof body === 'string' ? h('p', {}, body) : body,
+        h('div', { class: 'sheet-actions' }, buttons.map((b) => h('button', { class: `btn ${b.kind || 'ghost'}`, onclick: () => close(b.value) }, b.label))),
+      ));
+    document.body.append(wrap);
+    requestAnimationFrame(() => wrap.classList.add('show'));
+  });
+}
+export const confirmSheet = (title, body, ok = 'Delete') =>
+  sheet({ title, body, buttons: [{ label: 'Cancel', value: false }, { label: ok, value: true, kind: 'danger' }] });
+export const info = (title, body) => sheet({ title, body, buttons: [{ label: 'Got it', value: true, kind: 'primary' }] });
+export const infoButton = (title, body) => h('button', { class: 'info-btn', 'aria-label': `About ${title}`, onclick: () => info(title, body) }, icon('info', 18));
+
+/** Button that must be held for `ms` to fire. */
+export function holdButton(label, ms, onDone, cls = '') {
+  let timer = null;
+  let start = 0;
+  let raf = 0;
+  const btn = h('button', { class: `hold-btn ${cls}`, type: 'button' }, h('span', { class: 'hold-fill' }), h('span', { class: 'hold-label' }, label));
+  const stop = () => {
+    clearTimeout(timer);
+    cancelAnimationFrame(raf);
+    btn.style.setProperty('--p', 0);
+    btn.classList.remove('holding');
+  };
+  const tick = () => {
+    btn.style.setProperty('--p', Math.min(1, (performance.now() - start) / ms));
+    raf = requestAnimationFrame(tick);
+  };
+  btn.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    start = performance.now();
+    btn.classList.add('holding');
+    tick();
+    timer = setTimeout(() => { stop(); onDone(); }, ms);
+  });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => btn.addEventListener(ev, stop));
+  btn.addEventListener('contextmenu', (e) => e.preventDefault());
+  return btn;
+}
+
+export function segmented(options, value, onChange, cls = '') {
+  const el = h('div', { class: `segmented ${cls}`, role: 'radiogroup' });
+  const render = (v) => {
+    el.replaceChildren(...options.map((o) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(o.value === v), class: o.value === v ? 'on' : '', onclick: () => { render(o.value); onChange(o.value); } }, o.label)));
+  };
+  render(value);
+  el.setValue = render;
+  return el;
+}
+
+export function stepper(value, { min, max, step = 1, format = (v) => v }, onChange) {
+  let v = value;
+  const out = h('output', {}, format(v));
+  const set = (nv) => {
+    v = Math.min(max, Math.max(min, Math.round(nv / step) * step));
+    out.textContent = format(v);
+    onChange(v);
+  };
+  return h('div', { class: 'stepper' },
+    h('button', { type: 'button', 'aria-label': 'Decrease', onclick: () => set(v - step) }, '−'),
+    out,
+    h('button', { type: 'button', 'aria-label': 'Increase', onclick: () => set(v + step) }, '+'));
+}
+
+export function toggle(checked, onChange, label) {
+  const input = h('input', { type: 'checkbox', role: 'switch', 'aria-label': label });
+  input.checked = !!checked;
+  input.addEventListener('change', () => onChange(input.checked));
+  return h('label', { class: 'switch' }, input, h('span', { class: 'track' }, h('span', { class: 'thumb' })));
+}
+
+// ---- gauge -------------------------------------------------------------------------------------
+const A0 = 135;
+const SWEEP = 270;
+const rad = (d) => (d * Math.PI) / 180;
+const pt = (cx, cy, r, deg) => [cx + r * Math.cos(rad(deg)), cy + r * Math.sin(rad(deg))];
+function arcD(cx, cy, r, a0, a1) {
+  const [x0, y0] = pt(cx, cy, r, a0);
+  const [x1, y1] = pt(cx, cy, r, a1);
+  return `M${x0.toFixed(2)} ${y0.toFixed(2)}A${r} ${r} 0 ${a1 - a0 > 180 ? 1 : 0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
+}
+export function niceMax(x, floor = 40) {
+  const v = Math.max(floor, x * 1.2);
+  const step = v > 150 ? 50 : v > 60 ? 20 : 10;
+  return Math.ceil(v / step) * step;
+}
+
+/** Arc gauge. Displayed value eases toward the latest reading every frame (60 fps). */
+export class Gauge {
+  constructor({ size = 320, stroke = 20, center } = {}) {
+    this.size = size;
+    const c = size / 2;
+    this.c = c;
+    this.r = c - stroke / 2 - 14;
+    this.max = 40;
+    this.value = 0;
+    this.shown = 0;
+    this.peak = null;
+    this.target = null;
+    const svg = h('svg:svg', { viewBox: `0 0 ${size} ${size}`, class: 'gauge-svg', 'aria-hidden': 'true' });
+    this.ticks = h('svg:g', { class: 'gauge-ticks' });
+    const d = arcD(c, c, this.r, A0, A0 + SWEEP);
+    this.track = h('svg:path', { d, class: 'gauge-track', 'stroke-width': stroke, pathLength: 1 });
+    this.arc = h('svg:path', { d, class: 'gauge-arc', 'stroke-width': stroke, pathLength: 1, 'stroke-dasharray': '1 2', 'stroke-dashoffset': 1 });
+    this.peakEl = h('svg:line', { class: 'gauge-peak', 'stroke-width': 4, 'stroke-linecap': 'round', opacity: 0 });
+    this.targetEl = h('svg:path', { class: 'gauge-target', opacity: 0 });
+    svg.append(this.ticks, this.track, this.arc, this.targetEl, this.peakEl);
+    this.el = h('div', { class: 'gauge' }, svg, center || null);
+    this._renderTicks();
+    this._loop = this._loop.bind(this);
+    this._last = performance.now();
+    this._raf = requestAnimationFrame(this._loop);
+  }
+  _angle(v) {
+    return A0 + SWEEP * Math.max(0, Math.min(1, v / this.max));
+  }
+  _renderTicks() {
+    const { c, r } = this;
+    const step = this.max > 150 ? 50 : this.max > 60 ? 20 : 10;
+    const nodes = [];
+    for (let v = 0; v <= this.max + 1e-6; v += step / 2) {
+      const major = Math.abs(v / step - Math.round(v / step)) < 1e-6;
+      const a = this._angle(v);
+      const [x0, y0] = pt(c, c, r - 18, a);
+      const [x1, y1] = pt(c, c, r - (major ? 28 : 23), a);
+      nodes.push(h('svg:line', { x1: x0, y1: y0, x2: x1, y2: y1, class: major ? 'tick major' : 'tick' }));
+      if (major) {
+        const [tx, ty] = pt(c, c, r - 42, a);
+        const label = settings.get('units') === 'N' ? Math.round(v * 9.80665) : v;
+        nodes.push(h('svg:text', { x: tx, y: ty, class: 'tick-label', 'text-anchor': 'middle', 'dominant-baseline': 'central' }, String(label)));
+      }
+    }
+    this.ticks.replaceChildren(...nodes);
+  }
+  setMax(m) {
+    if (m !== this.max) {
+      this.max = m;
+      this._renderTicks();
+    }
+  }
+  set(value, { peak = this.peak, target = this.target } = {}) {
+    this.value = value ?? 0;
+    this.peak = peak;
+    this.target = target;
+  }
+  _loop(ts) {
+    const dt = Math.min(0.1, (ts - this._last) / 1000);
+    this._last = ts;
+    this.shown += (this.value - this.shown) * (1 - Math.exp(-dt / 0.05));
+    const frac = Math.max(0, Math.min(1, this.shown / this.max));
+    this.arc.setAttribute('stroke-dashoffset', String(1 - frac));
+    this.arc.setAttribute('opacity', frac > 0.002 ? 1 : 0);
+    const { c, r } = this;
+    if (this.peak != null && this.peak > 0.5) {
+      const a = this._angle(this.peak);
+      const [x0, y0] = pt(c, c, r - 15, a);
+      const [x1, y1] = pt(c, c, r + 15, a);
+      Object.entries({ x1: x0, y1: y0, x2: x1, y2: y1, opacity: 1 }).forEach(([k, v]) => this.peakEl.setAttribute(k, v));
+    } else this.peakEl.setAttribute('opacity', 0);
+    if (this.target != null && this.target > 0) {
+      const a = this._angle(this.target);
+      const [tx, ty] = pt(c, c, r + 16, a);
+      const [lx, ly] = pt(c, c, r + 30, a - 4);
+      const [rx, ry] = pt(c, c, r + 30, a + 4);
+      this.targetEl.setAttribute('d', `M${tx} ${ty}L${lx} ${ly}L${rx} ${ry}Z`);
+      this.targetEl.setAttribute('opacity', 1);
+    } else this.targetEl.setAttribute('opacity', 0);
+    this._raf = requestAnimationFrame(this._loop);
+  }
+  destroy() {
+    cancelAnimationFrame(this._raf);
+  }
+}
+
+// ---- charts ------------------------------------------------------------------------------------
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+function setupCanvas(canvas, height) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth || canvas.parentElement.clientWidth || 320;
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(height * dpr);
+  canvas.style.height = `${height}px`;
+  const g = canvas.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.font = `500 11px ${css('--font-body')}`;
+  return { g, w, hgt: height };
+}
+const conv = (kg) => (settings.get('units') === 'N' ? kg * KG_TO_N : kg);
+
+function yAxis(g, w, top, bottom, maxV, left) {
+  const step = maxV > 300 ? 100 : maxV > 120 ? 50 : maxV > 60 ? 20 : 10;
+  g.strokeStyle = css('--line');
+  g.fillStyle = css('--muted');
+  g.lineWidth = 1;
+  g.textAlign = 'right';
+  g.textBaseline = 'middle';
+  for (let v = 0; v <= maxV; v += step) {
+    const y = bottom - ((bottom - top) * v) / maxV;
+    g.beginPath();
+    g.moveTo(left, Math.round(y) + 0.5);
+    g.lineTo(w, Math.round(y) + 0.5);
+    g.stroke();
+    g.fillText(String(v), left - 6, y);
+  }
+}
+
+/** Per-rep bars: filled = mean force, cap line = peak; CF line across. */
+export function drawRepChart(canvas, a) {
+  const { g, w, hgt } = setupCanvas(canvas, 220);
+  const left = 34;
+  const top = 12;
+  const bottom = hgt - 22;
+  const n = a.protocol.reps;
+  const maxV = niceMax(conv(a.peakForce || 10), 10) / 1.2 * 1.08;
+  const y = (kg) => bottom - ((bottom - top) * conv(kg)) / maxV;
+  yAxis(g, w, top, bottom, maxV, left);
+  const slot = (w - left - 4) / n;
+  const bw = Math.max(3, slot * 0.62);
+  // end-rep zone
+  const zx = left + (n - a.endReps) * slot;
+  g.fillStyle = 'rgba(255,255,255,0.035)';
+  g.fillRect(zx, top, w - zx, bottom - top);
+  for (const r of a.reps) {
+    const x = left + r.index * slot + (slot - bw) / 2;
+    const inCF = a.included.includes(r.index);
+    g.fillStyle = !r.valid ? 'rgba(255,93,93,0.25)' : inCF ? css('--glacier') : css('--amber');
+    g.globalAlpha = !r.valid ? 1 : inCF ? 0.95 : 0.85;
+    const ym = y(r.mean);
+    g.beginPath();
+    g.roundRect ? g.roundRect(x, ym, bw, bottom - ym, [3, 3, 0, 0]) : g.rect(x, ym, bw, bottom - ym);
+    g.fill();
+    g.globalAlpha = 1;
+    g.strokeStyle = css('--chalk');
+    g.lineWidth = 2;
+    const yp = y(r.peak);
+    g.beginPath();
+    g.moveTo(x - 1, yp);
+    g.lineTo(x + bw + 1, yp);
+    g.stroke();
+    if (!r.valid) {
+      g.strokeStyle = css('--danger');
+      g.lineWidth = 1.5;
+      g.strokeRect(x + 0.75, ym + 0.75, bw - 1.5, bottom - ym - 1.5);
+    }
+    if ((r.index + 1) % 4 === 0 || r.index === 0) {
+      g.fillStyle = css('--muted');
+      g.textAlign = 'center';
+      g.textBaseline = 'top';
+      g.fillText(String(r.index + 1), x + bw / 2, bottom + 6);
+    }
+  }
+  if (a.cf != null) {
+    const yc = y(a.cf);
+    g.setLineDash([6, 4]);
+    g.strokeStyle = css('--chalk');
+    g.lineWidth = 1.5;
+    g.beginPath();
+    g.moveTo(left, yc);
+    g.lineTo(w, yc);
+    g.stroke();
+    g.setLineDash([]);
+    g.fillStyle = css('--chalk');
+    g.textAlign = 'left';
+    g.textBaseline = 'bottom';
+    g.font = `600 12px ${css('--font-body')}`;
+    g.fillText(`CF ${force(a.cf)}`, left + 6, yc - 4);
+  }
+}
+
+/** Raw force trace with rep windows, CF line and the W′ area shaded. */
+export function drawTrace(canvas, samples, a, { height = 200 } = {}) {
+  const { g, w, hgt } = setupCanvas(canvas, height);
+  const left = 34;
+  const top = 10;
+  const bottom = hgt - 22;
+  const T = a.protocol.reps * (a.protocol.work + a.protocol.rest);
+  const maxV = niceMax(conv(a.peakForce || 10), 10) / 1.2 * 1.08;
+  const x = (t) => left + ((w - left - 2) * t) / T;
+  const y = (kg) => bottom - ((bottom - top) * Math.max(0, conv(kg))) / maxV;
+  yAxis(g, w, top, bottom, maxV, left);
+  g.fillStyle = 'rgba(255,178,30,0.06)';
+  for (let i = 0; i < a.protocol.reps; i++) {
+    const s = i * (a.protocol.work + a.protocol.rest);
+    g.fillRect(x(s), top, x(s + a.protocol.work) - x(s), bottom - top);
+  }
+  const pts = samples.filter(([t]) => t >= 0 && t <= T);
+  if (a.cf != null && pts.length > 1) {
+    // W′: area above CF
+    g.save();
+    g.beginPath();
+    g.rect(left, top, w - left, y(a.cf) - top);
+    g.clip();
+    g.beginPath();
+    g.moveTo(x(pts[0][0]), y(a.cf));
+    for (const [t, f] of pts) g.lineTo(x(t), y(f));
+    g.lineTo(x(pts[pts.length - 1][0]), y(a.cf));
+    g.closePath();
+    g.fillStyle = 'rgba(255,178,30,0.55)';
+    g.fill();
+    g.restore();
+  }
+  g.strokeStyle = css('--chalk');
+  g.lineWidth = 1.2;
+  g.lineJoin = 'round';
+  g.beginPath();
+  let prevT = null;
+  for (const [t, f] of pts) {
+    if (prevT != null && t - prevT > 1.5) g.moveTo(x(t), y(f)); // don't draw across dropouts
+    else g.lineTo(x(t), y(f));
+    prevT = t;
+  }
+  g.stroke();
+  if (a.cf != null) {
+    g.setLineDash([6, 4]);
+    g.strokeStyle = css('--glacier');
+    g.lineWidth = 1.5;
+    g.beginPath();
+    g.moveTo(left, y(a.cf));
+    g.lineTo(w, y(a.cf));
+    g.stroke();
+    g.setLineDash([]);
+  }
+  g.fillStyle = css('--muted');
+  g.textAlign = 'center';
+  g.textBaseline = 'top';
+  for (let s = 0; s <= T; s += 60) g.fillText(`${s / 60}:00`, Math.min(w - 14, Math.max(left + 12, x(s))), bottom + 6);
+}
+
+/** Small inline sparkline (SVG) for pull traces. */
+export function sparkline(samples, { w = 96, h: hh = 28, max } = {}) {
+  if (!samples?.length) return h('span');
+  const t0 = samples[0][0];
+  const t1 = samples[samples.length - 1][0] || 1;
+  const m = max || Math.max(...samples.map((s) => s[1]), 1);
+  const d = samples.map(([t, f], i) => `${i ? 'L' : 'M'}${(((t - t0) / (t1 - t0 || 1)) * w).toFixed(1)} ${(hh - 2 - (Math.max(0, f) / m) * (hh - 4)).toFixed(1)}`).join('');
+  return h('svg:svg', { viewBox: `0 0 ${w} ${hh}`, width: w, height: hh, class: 'spark', 'aria-hidden': 'true' }, h('svg:path', { d }));
+}
+
+// ---- share / download --------------------------------------------------------------------------
+export async function shareFile(name, text, type) {
+  const file = new File([text], name, { type });
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({ files: [file], title: name });
+      return 'shared';
+    }
+  } catch (err) {
+    if (err.name === 'AbortError') return 'cancelled';
+  }
+  const url = URL.createObjectURL(file);
+  const a = h('a', { href: url, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  return 'downloaded';
+}

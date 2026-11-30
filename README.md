@@ -1,0 +1,83 @@
+# Force
+
+Finger-strength testing for climbers using a **Weiheng WH-C06** Bluetooth crane scale. It is an installable, offline web app for **Android Chrome**.
+
+**Live app: https://rlmck.github.io/force/**
+
+- **Pull**: quick max test. Shows live force on a gauge with the peak held. Logs each pull for Left, Right or Both with a name, and shows the asymmetry between hands.
+- **CF test**: the 4-minute all-out critical force test (24 × 7 s pull / 3 s rest). Gives CF, W′ and a data-quality rating.
+- **History**: everything is stored on the phone (IndexedDB), including raw timestamped samples. Export as JSON or CSV through the share sheet, and import JSON.
+- **Settings**: units, thresholds, CF definition, sounds and vibration, a **simulator**, and a **Debug** view with raw adverts, packet rate and jitter.
+
+See [PROTOCOL.md](PROTOCOL.md) for how the scale's Bluetooth adverts are decoded, and [METHODS.md](METHODS.md) for the CF, W′ and data-quality maths and references.
+
+## Turn on scanning in Chrome (Android)
+
+The WH-C06 broadcasts its weight rather than connecting. Chrome only lets web apps read broadcasts when an experimental feature is switched on.
+
+1. Open Chrome on the phone and type this into the address bar (links to `chrome://` pages are blocked, so it has to be typed or pasted):
+   `chrome://flags/#enable-experimental-web-platform-features`
+2. Set **Experimental Web Platform features** to **Enabled**.
+3. Tap **Relaunch** at the bottom. Chrome restarts.
+4. Open the app and tap **Check again** on the setup screen (Settings → Setup and browser check).
+5. Bluetooth must be on. Allow Chrome **Nearby devices**, or **Location** on older Android, when it asks.
+
+To install: Chrome menu ⋮ → **Add to Home screen** (or **Install app**).
+
+iPhone and iPad have no Web Bluetooth. The app shows an "Android Chrome required" screen there, and the simulator still works.
+
+## Using it
+
+1. Hang the scale and press its button to wake it.
+2. Tap **Connect scale** (top right) and choose the scale in Chrome's picker.
+3. **Pull**: tap **Reset** before each person or hand. Reset zeroes the scale and clears the peak.
+4. **CF test**: enter the details. Start unlocks after 10 s of steady signal. Keep your hands off the scale when you press Start, because the scale re-zeroes then. Keep the screen on and stay in the app until the test ends.
+
+## Run locally
+
+In Git Bash, from the repo folder (e.g. `~/force`):
+
+```bash
+cd ~/force
+npm test                 # unit tests (Node 20+; no npm install needed, there are no dependencies)
+node tools/sim-cf.mjs 1  # headless simulated 24-rep CF test, prints the analysis (any seed)
+node tools/serve.mjs     # serves ./site on http://localhost:5173/
+```
+
+Open http://localhost:5173/ in Chrome. Web Bluetooth works on `localhost`. Turn on **Settings → Simulator** to try the app without the scale.
+
+There is no build step. `site/` is the deployed app as plain ES modules.
+
+## Redeploy
+
+Every push to `main` runs the tests and publishes `site/` to GitHub Pages (`.github/workflows/pages.yml`). In Git Bash, in the repo folder:
+
+```bash
+cd ~/force
+git add -A
+git commit -m "Describe the change"
+git push
+gh run watch            # optional: follow the deploy
+```
+
+If you change anything in `site/`, bump `VERSION` in `site/sw.js` so phones pick up the new files. The service worker serves the cached copy first and refreshes it in the background, so the update shows on the *second* launch after a deploy.
+
+To regenerate the icons: `node tools/make-icons.mjs`.
+
+## Known limitations
+
+- **Needs a Chrome flag** (above), and it works only in Android or desktop Chrome. No iOS, Firefox or Samsung Internet.
+- **Background = no data.** Chrome stops delivering adverts when the screen locks or you switch apps. The test keeps its timer, marks the gap and saves what it has. The app holds a screen wake lock while a scale is connected.
+- After a reload, Chrome may need you to tap **Connect scale** again. Automatic reconnection only works where `navigator.bluetooth.getDevices()` is available.
+- The packet rate, smoothing and lag inside the scale have not been verified against the real hardware yet. Check them with **Settings → Debug** using the checklist below.
+- The scale's unit nibble for stones (`st`) is unverified. kg is the expected setting.
+- Data lives in this browser's storage on this phone. Clearing site data deletes it, so export regularly.
+- Audio cues need a tap first (the Start button provides it). Vibration depends on the phone.
+
+## First session with the real scale: checklist
+
+1. **Packet rate**: Settings → Debug. Note the rate (Hz), jitter, longest gap and repeats % with the scale idle and while pulling.
+2. **Smoothing or lag**: pull sharply and let go. Check whether the reading rises and falls promptly or trails by ~0.5 s or more. Export the packet log.
+3. **Peak accuracy**: hang a known weight (e.g. a 20 kg plate or a weighed bag). Compare the parsed value, and check that Reset then reading near 0 behaves.
+4. **Auto-sleep**: leave the scale idle and time how long until readings stop (the chip goes red). Press the button and confirm readings come back without reconnecting.
+5. **Full CF test**: run all 24 reps and check the data-quality rating and the per-rep coverage table.

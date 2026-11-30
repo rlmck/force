@@ -1,0 +1,74 @@
+// Settings (localStorage) and records (IndexedDB).
+import { APP_VERSION, CF_DEFAULTS } from './core.js';
+
+const DEFAULTS = {
+  units: 'kg',
+  pullThreshold: 5,
+  endReps: CF_DEFAULTS.endReps,
+  correction: CF_DEFAULTS.correction,
+  metric: CF_DEFAULTS.metric,
+  sound: true,
+  vibration: true,
+  simulator: false,
+  setupSeen: false,
+};
+const KEY = 'force.settings';
+
+export const settings = (() => {
+  let data = { ...DEFAULTS };
+  try { Object.assign(data, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch {}
+  const listeners = new Set();
+  return {
+    get: (k) => data[k],
+    all: () => ({ ...data }),
+    set(k, v) {
+      data[k] = v;
+      try { localStorage.setItem(KEY, JSON.stringify(data)); } catch {}
+      listeners.forEach((fn) => fn(k, v));
+    },
+    onChange: (fn) => (listeners.add(fn), () => listeners.delete(fn)),
+    analysisOptions: () => ({ endReps: data.endReps, correction: data.correction, metric: data.metric }),
+  };
+})();
+
+// ---- IndexedDB ---------------------------------------------------------------------------------
+let dbp;
+function open() {
+  dbp ??= new Promise((resolve, reject) => {
+    const req = indexedDB.open('force', 1);
+    req.onupgradeneeded = () => {
+      const s = req.result.createObjectStore('records', { keyPath: 'id' });
+      s.createIndex('createdAt', 'createdAt');
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  return dbp;
+}
+async function tx(mode, fn) {
+  const db = await open();
+  return new Promise((resolve, reject) => {
+    const t = db.transaction('records', mode);
+    const out = fn(t.objectStore('records'));
+    t.oncomplete = () => resolve(out?.result ?? out);
+    t.onerror = () => reject(t.error);
+    t.onabort = () => reject(t.error);
+  });
+}
+export const db = {
+  put: (rec) => tx('readwrite', (s) => s.put({ ...rec, appVersion: APP_VERSION, updatedAt: Date.now() })),
+  get: (id) => tx('readonly', (s) => s.get(id)),
+  all: async () => (await tx('readonly', (s) => s.getAll())).sort((a, b) => b.createdAt - a.createdAt),
+  delete: (id) => tx('readwrite', (s) => s.delete(id)),
+};
+
+export const newId = (prefix) => `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+
+export function recentNames(records) {
+  const names = [];
+  for (const r of records) {
+    const list = r.type === 'cf' ? [r.meta?.name] : (r.pulls || []).map((p) => p.name);
+    for (const n of list) if (n && !names.includes(n)) names.push(n);
+  }
+  return names.slice(0, 20);
+}
