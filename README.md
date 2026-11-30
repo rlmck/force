@@ -60,7 +60,7 @@ git push
 gh run watch            # optional: follow the deploy
 ```
 
-If you change anything in `site/`, bump `VERSION` in `site/sw.js` so phones pick up the new files. The service worker serves the cached copy first and refreshes it in the background, so the update shows on the *second* launch after a deploy.
+If you add or rename files in `site/`, add them to `SHELL` in `site/sw.js`, and bump `VERSION` there on every release. The service worker fetches from the network first (2.5 s timeout) and falls back to its cache offline, so phones get a new deploy on the next launch with signal.
 
 To regenerate the icons: `node tools/make-icons.mjs`.
 

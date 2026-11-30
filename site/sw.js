@@ -1,5 +1,5 @@
-// Offline app shell. Stale-while-revalidate: serve from cache instantly, refresh the cache in the background.
-const VERSION = 'force-1.0.0-2';
+// Offline app shell: network first with a short timeout, falling back to the cache.
+const VERSION = 'force-1.0.0-3';
 const SHELL = [
   './', './index.html', './styles.css', './manifest.webmanifest',
   './js/app.js', './js/core.js', './js/sim.js', './js/source.js', './js/store.js', './js/audio.js', './js/ui.js',
@@ -8,22 +8,28 @@ const SHELL = [
   './icons/icon-192.png', './icons/icon-512.png', './icons/maskable-512.png',
 ];
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  // cache: 'reload' bypasses the browser HTTP cache so a new version never precaches stale files
+  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== VERSION).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
+// Network first (2.5 s timeout) so deploys show up immediately; cache when offline or slow.
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
-  e.respondWith(
-    caches.open(VERSION).then(async (cache) => {
-      const cached = await cache.match(req, { ignoreSearch: true });
-      const network = fetch(req).then((res) => {
-        if (res.ok) cache.put(req, res.clone());
-        return res;
-      }).catch(() => cached || (req.mode === 'navigate' ? cache.match('./index.html') : undefined));
-      return cached || network;
-    }),
-  );
+  e.respondWith((async () => {
+    const cache = await caches.open(VERSION);
+    const network = fetch(req, { cache: 'no-cache' }).then((res) => {
+      if (res.ok) cache.put(req, res.clone());
+      return res;
+    });
+    const timeout = new Promise((resolve) => setTimeout(resolve, 2500));
+    try {
+      const res = await Promise.race([network, timeout]);
+      if (res) return res;
+    } catch {}
+    const cached = await cache.match(req, { ignoreSearch: true }) || (req.mode === 'navigate' ? await cache.match('./index.html') : null);
+    return cached || network;
+  })());
 });
