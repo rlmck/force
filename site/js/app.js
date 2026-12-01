@@ -4,6 +4,7 @@ import { settings, db } from './store.js';
 import { h, icon, toast, sheet } from './ui.js';
 import { mountPull } from './screens/pull.js';
 import { mountCF, cfRunning, recoverInterrupted } from './screens/cf.js';
+import { mountRehab, mountRehabSession, rehabRunning, recoverRehab } from './screens/rehab.js';
 import { mountHistory, mountResult, mountSession } from './screens/history.js';
 import { mountSettings, mountDebug, mountSetup } from './screens/settings.js';
 
@@ -82,6 +83,7 @@ export { keepAwake };
 const TABS = [
   { id: 'pull', label: 'Pull', icon: 'pull' },
   { id: 'cf', label: 'CF test', icon: 'cf' },
+  { id: 'rehab', label: 'Rehab', icon: 'rehab' },
   { id: 'history', label: 'History', icon: 'history' },
   { id: 'settings', label: 'Settings', icon: 'settings' },
 ];
@@ -97,6 +99,11 @@ function route() {
     toast('Test running. Hold Abort to stop it.');
     return;
   }
+  if (rehabRunning() && !(name === 'rehab' && arg === 'run')) {
+    history.replaceState(null, '', '#rehab/run');
+    toast('Rehab session running. Finish it, or hold Abort to stop.');
+    return;
+  }
   if (current === location.hash && cleanup) return;
   current = location.hash;
   cleanup?.();
@@ -104,9 +111,9 @@ function route() {
   main.replaceChildren();
   main.scrollTop = 0;
   window.scrollTo(0, 0);
-  const tab = { result: 'history', session: 'history', debug: 'settings', setup: 'settings' }[name] || name;
+  const tab = { result: 'history', session: 'history', 'rehab-session': 'history', debug: 'settings', setup: 'settings' }[name] || name;
   tabbar.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t.dataset.tab === tab));
-  const screens = { pull: mountPull, cf: mountCF, history: mountHistory, settings: mountSettings, result: mountResult, session: mountSession, debug: mountDebug, setup: mountSetup };
+  const screens = { pull: mountPull, cf: mountCF, rehab: mountRehab, 'rehab-session': mountRehabSession, history: mountHistory, settings: mountSettings, result: mountResult, session: mountSession, debug: mountDebug, setup: mountSetup };
   const mount = screens[name] || mountPull;
   const view = h('section', { class: `screen screen-${name}` });
   main.append(view);
@@ -124,6 +131,7 @@ async function boot() {
   route();
   renderChip();
   await recoverInterrupted();
+  await recoverRehab();
 
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
     navigator.serviceWorker.register('./sw.js').catch(() => {});

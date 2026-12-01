@@ -46,6 +46,8 @@ const ICONS = {
   back: 'M15 5l-7 7 7 7',
   chevron: 'M9 5l7 7-7 7',
   bt: 'M7 7l10 10-5 4V3l5 4L7 17',
+  rehab: 'M5.2 14.3l9.1-9.1a3.5 3.5 0 0 1 5 5l-9.1 9.1a3.5 3.5 0 0 1-5-5zM9.75 9.75l4.5 4.5M10.5 13.5h.01M13.5 10.5h.01',
+  check: 'M5 12.5l4.5 4.5L19 7.5',
 };
 export function icon(name, size = 22) {
   return h('svg:svg', { viewBox: '0 0 24 24', width: size, height: size, fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, h('svg:path', { d: ICONS[name] }));
@@ -169,6 +171,8 @@ export class Gauge {
     this.shown = 0;
     this.peak = null;
     this.target = null;
+    this.band = null;
+    this._bandKey = '';
     const svg = h('svg:svg', { viewBox: `0 0 ${size} ${size}`, class: 'gauge-svg', 'aria-hidden': 'true' });
     this.ticks = h('svg:g', { class: 'gauge-ticks' });
     const d = arcD(c, c, this.r, A0, A0 + SWEEP);
@@ -176,7 +180,9 @@ export class Gauge {
     this.arc = h('svg:path', { d, class: 'gauge-arc', 'stroke-width': stroke, pathLength: 1, 'stroke-dasharray': '1 2', 'stroke-dashoffset': 1 });
     this.peakEl = h('svg:line', { class: 'gauge-peak', 'stroke-width': 4, 'stroke-linecap': 'round', opacity: 0 });
     this.targetEl = h('svg:path', { class: 'gauge-target', opacity: 0 });
-    svg.append(this.ticks, this.track, this.arc, this.targetEl, this.peakEl);
+    this.stroke = stroke;
+    this.bandEl = h('svg:path', { class: 'gauge-band', 'stroke-width': 7, opacity: 0 });
+    svg.append(this.ticks, this.track, this.bandEl, this.arc, this.targetEl, this.peakEl);
     this.el = h('div', { class: 'gauge' }, svg, center || null);
     this._renderTicks();
     this._loop = this._loop.bind(this);
@@ -210,10 +216,12 @@ export class Gauge {
       this._renderTicks();
     }
   }
-  set(value, { peak = this.peak, target = this.target } = {}) {
+  /** band: [lo, hi] drawn as an outer arc (rehab target band). */
+  set(value, { peak = this.peak, target = this.target, band = this.band } = {}) {
     this.value = value ?? 0;
     this.peak = peak;
     this.target = target;
+    this.band = band;
   }
   _loop(ts) {
     const dt = Math.min(0.1, (ts - this._last) / 1000);
@@ -237,6 +245,16 @@ export class Gauge {
       this.targetEl.setAttribute('d', `M${tx} ${ty}L${lx} ${ly}L${rx} ${ry}Z`);
       this.targetEl.setAttribute('opacity', 1);
     } else this.targetEl.setAttribute('opacity', 0);
+    const key = this.band ? `${this.band[0]},${this.band[1]},${this.max}` : '';
+    if (key !== this._bandKey) {
+      this._bandKey = key;
+      if (this.band) {
+        const a0 = this._angle(this.band[0]);
+        const a1 = Math.max(a0 + 0.5, this._angle(this.band[1]));
+        this.bandEl.setAttribute('d', arcD(c, c, r + this.stroke / 2 + 6, a0, a1));
+        this.bandEl.setAttribute('opacity', 1);
+      } else this.bandEl.setAttribute('opacity', 0);
+    }
     this._raf = requestAnimationFrame(this._loop);
   }
   destroy() {
@@ -260,7 +278,7 @@ function setupCanvas(canvas, height) {
 const conv = (kg) => (settings.get('units') === 'N' ? kg * KG_TO_N : kg);
 
 function yAxis(g, w, top, bottom, maxV, left) {
-  const step = maxV > 300 ? 100 : maxV > 120 ? 50 : maxV > 60 ? 20 : 10;
+  const step = maxV > 300 ? 100 : maxV > 120 ? 50 : maxV > 60 ? 20 : maxV > 25 ? 10 : maxV > 12 ? 5 : 2;
   g.strokeStyle = css('--line');
   g.fillStyle = css('--muted');
   g.lineWidth = 1;
@@ -396,6 +414,49 @@ export function drawTrace(canvas, samples, a, { height = 200 } = {}) {
   g.textAlign = 'center';
   g.textBaseline = 'top';
   for (let s = 0; s <= T; s += 60) g.fillText(`${s / 60}:00`, Math.min(w - 14, Math.max(left + 12, x(s))), bottom + 6);
+}
+
+/** Rehab set trace: pull windows shaded, target band, target line, raw force. */
+export function drawSetTrace(canvas, samples, { protocol, target, band, height = 150 }) {
+  const { g, w, hgt } = setupCanvas(canvas, height);
+  const left = 34;
+  const top = 8;
+  const bottom = hgt - 20;
+  const T = (protocol.reps - 1) * (protocol.work + protocol.rest) + protocol.work + 1.5;
+  const pts = samples.filter(([t]) => t >= -0.5 && t <= T);
+  const peak = Math.max(band?.hi || target, ...pts.map((s) => s[1]));
+  const maxV = Math.max(conv(peak) * 1.15, 5);
+  const x = (t) => left + ((w - left - 2) * Math.max(0, t)) / T;
+  const y = (kg) => bottom - ((bottom - top) * Math.max(0, conv(kg))) / maxV;
+  yAxis(g, w, top, bottom, maxV, left);
+  g.fillStyle = 'rgba(255,178,30,0.07)';
+  for (let i = 0; i < protocol.reps; i++) {
+    const s = i * (protocol.work + protocol.rest);
+    g.fillRect(x(s), top, x(s + protocol.work) - x(s), bottom - top);
+  }
+  if (band) {
+    g.fillStyle = 'rgba(108,184,255,0.18)';
+    g.fillRect(left, y(band.hi), w - left, y(band.lo) - y(band.hi));
+  }
+  g.setLineDash([6, 4]);
+  g.strokeStyle = css('--glacier');
+  g.lineWidth = 1.2;
+  g.beginPath();
+  g.moveTo(left, y(target));
+  g.lineTo(w, y(target));
+  g.stroke();
+  g.setLineDash([]);
+  g.strokeStyle = css('--chalk');
+  g.lineWidth = 1.3;
+  g.lineJoin = 'round';
+  g.beginPath();
+  let prevT = null;
+  for (const [t, f] of pts) {
+    if (prevT == null || t - prevT > 1.5) g.moveTo(x(t), y(f));
+    else g.lineTo(x(t), y(f));
+    prevT = t;
+  }
+  g.stroke();
 }
 
 /** Small inline sparkline (SVG) for pull traces. */

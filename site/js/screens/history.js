@@ -8,10 +8,10 @@ export function analyzeRecord(rec, opts) {
   return analyzeCF(rec.samples || [], { ...(rec.analysis || {}), ...(opts || {}), bodyweight: rec.meta?.bodyweight, repsCompleted: rec.repsCompleted });
 }
 
-function exportPayload(records) {
+export function exportPayload(records) {
   return JSON.stringify({ app: 'Force', appVersion: APP_VERSION, exportedAt: new Date().toISOString(), settings: settings.all(), records }, null, 1);
 }
-const stamp = () => new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+export const stamp = () => new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
 
 // ---- list --------------------------------------------------------------------------------------
 export function mountHistory(view) {
@@ -26,7 +26,7 @@ export function mountHistory(view) {
       if (!Array.isArray(recs)) throw new Error('No records in this file.');
       let n = 0;
       for (const r of recs) {
-        if (!r?.id || !['cf', 'pulls'].includes(r.type)) continue;
+        if (!r?.id || !['cf', 'pulls', 'rehab-block', 'rehab-session'].includes(r.type)) continue;
         await db.put(r);
         n++;
       }
@@ -49,9 +49,9 @@ export function mountHistory(view) {
   );
 
   async function render() {
-    const recs = await db.all();
+    const recs = (await db.all()).filter((r) => r.type !== 'rehab-block'); // blocks live on the Rehab tab
     if (!recs.length) {
-      list.replaceChildren(h('div', { class: 'empty-state' }, h('p', {}, 'Nothing saved yet.'), h('p', { class: 'muted' }, 'Pulls and CF tests are saved on this phone as you go.'), h('a', { class: 'btn primary', href: '#pull' }, 'Start pulling')));
+      list.replaceChildren(h('div', { class: 'empty-state' }, h('p', {}, 'Nothing saved yet.'), h('p', { class: 'muted' }, 'Pulls, CF tests and rehab sessions are saved on this phone as you go.'), h('a', { class: 'btn primary', href: '#pull' }, 'Start pulling')));
       return;
     }
     let lastDay = '';
@@ -62,7 +62,7 @@ export function mountHistory(view) {
         items.push(h('h3', { class: 'day' }, day));
         lastDay = day;
       }
-      items.push(r.type === 'cf' ? cfItem(r) : pullsItem(r));
+      items.push(r.type === 'cf' ? cfItem(r) : r.type === 'rehab-session' ? rehabItem(r) : pullsItem(r));
     }
     list.replaceChildren(...items);
   }
@@ -79,6 +79,20 @@ function cfItem(r) {
       h('div', { class: 'h-title' }, r.meta?.name || 'Unnamed', statusTag),
       h('div', { class: 'h-sub' }, `${time}, ${HAND[r.meta?.hand] || ''}`)),
     h('div', { class: 'h-value' }, a.cf != null ? h('span', {}, force(a.cf), h('small', {}, ` ${unit()}`)) : h('span', { class: 'muted' }, '—'), h('span', { class: `q q-${a.quality.rating}` }, a.quality.rating)));
+}
+
+function rehabItem(r) {
+  const time = new Date(r.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const res = r.result;
+  const statusTag = r.status === 'complete' ? null
+    : h('span', { class: `tag warn` }, { stopped: 'Stopped', aborted: 'Aborted', running: 'In progress', interrupted: 'Interrupted' }[r.status] || r.status);
+  return h('a', { class: 'h-item', href: `#rehab-session/${r.id}` },
+    h('div', { class: 'h-kind rehab' }, 'Rehab'),
+    h('div', { class: 'h-main' },
+      h('div', { class: 'h-title' }, r.meta?.name || r.meta?.finger || 'Rehab', statusTag),
+      h('div', { class: 'h-sub' }, [time, `session ${(r.sessionIndex ?? 0) + 1}`, r.meta?.finger].filter(Boolean).join(', '))),
+    h('div', { class: 'h-value' }, h('span', {}, force(r.target), h('small', {}, ` ${unit()}`)),
+      h('span', { class: 'muted small' }, res?.maxPain != null ? `pain ${res.maxPain}/10` : 'target')));
 }
 
 function pullsItem(r) {
@@ -105,6 +119,7 @@ async function deleteRecord(r) {
 export function mountSession(view, id) {
   db.get(id).then((r) => {
     if (!r) return view.append(h('p', { class: 'empty' }, 'This record no longer exists.'));
+    if (r.type !== 'pulls') return (location.hash = r.type === 'rehab-session' ? `#rehab-session/${id}` : `#result/${id}`);
     const max = Math.max(...r.pulls.map((p) => p.peak));
     const byName = new Map();
     for (const p of r.pulls) {
@@ -151,6 +166,7 @@ export function mountResult(view, id) {
   let cleanup = [];
   db.get(id).then((r) => {
     if (!r) return view.append(h('p', { class: 'empty' }, 'This record no longer exists.'));
+    if (r.type === 'rehab-session') return (location.hash = `#rehab-session/${id}`);
     if (r.type !== 'cf') return (location.hash = `#session/${id}`);
     const body = h('div');
     view.append(body);

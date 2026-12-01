@@ -29,6 +29,7 @@ export const cues = {
   pull: (at) => [tone(at, { freq: 988, dur: 0.32, type: 'square', gain: 0.22 }), tone(at, { freq: 1480, dur: 0.32, gain: 0.18 })],
   rest: (at) => [tone(at, { freq: 660, to: 330, dur: 0.45, type: 'triangle', gain: 0.4 })],
   pip: (at) => [tone(at, { freq: 1320, dur: 0.07, gain: 0.25 })],
+  warn: (at) => [tone(at, { freq: 220, dur: 0.18, type: 'sawtooth', gain: 0.3 }), tone(at + 0.22, { freq: 220, dur: 0.18, type: 'sawtooth', gain: 0.3 })],
   done: (at) => [0, 0.14, 0.28].map((d, i) => tone(at + d, { freq: [784, 988, 1319][i], dur: 0.35, type: 'triangle', gain: 0.35 })),
 };
 

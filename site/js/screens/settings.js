@@ -1,4 +1,4 @@
-import { APP_VERSION, WHC06, CF_DEFAULTS } from '../core.js';
+import { APP_VERSION, WHC06, CF_DEFAULTS, REHAB_DEFAULTS, REHAB_INFERRED } from '../core.js';
 import { source, detectSupport, now } from '../source.js';
 import { settings } from '../store.js';
 import { h, icon, segmented, stepper, toggle, toast, shareFile, force, unit, info } from '../ui.js';
@@ -19,6 +19,7 @@ export function mountSettings(view) {
       row('Force per contraction', segmented([{ label: 'Mean', value: 'mean' }, { label: 'Peak', value: 'peak' }], settings.get('metric'), set('metric')), 'Both papers use mean force. Peak reads higher.'),
       row('Correction factor', stepper(settings.get('correction'), { min: 50, max: 100, step: 5, format: (v) => `${v} %` }, set('correction')), 'CF = this % of end-test force. 100 % is the published test definition.'),
       h('button', { class: 'link-btn', onclick: () => { settings.set('endReps', CF_DEFAULTS.endReps); settings.set('metric', CF_DEFAULTS.metric); settings.set('correction', CF_DEFAULTS.correction); view.replaceChildren(); mountSettings(view); toast('CF defaults restored'); } }, 'Restore research defaults')),
+    rehabGroup(view),
     h('section', { class: 'set-group' }, h('h2', {}, 'Cues'),
       row('Sounds', toggle(settings.get('sound'), set('sound'), 'Sounds')),
       row('Vibration', toggle(settings.get('vibration'), set('vibration'), 'Vibration'), navigator.vibrate ? null : 'Not supported on this device')),
@@ -31,6 +32,27 @@ export function mountSettings(view) {
       linkRow('Debug', '#debug', 'Raw adverts, packet rate, jitter, packet log')),
     h('p', { class: 'about' }, `Force ${APP_VERSION}. Data stays on this phone. Reads the Weiheng WH-C06 from its Bluetooth advertisements (company ID 0x${WHC06.companyId.toString(16).padStart(4, '0')}).`),
   );
+}
+
+// ---- Rehab (the Inferred values in REHAB_DEFAULTS) ----------------------------------------------
+const REHAB_ROWS = [
+  ['step', 'Raise per session', (v) => `${v} kg`, `When every rep hit the band and pain stayed low. The book's training step is 2.5 kg (p. 115); rehab uses vastly reduced loads (p. 180).`],
+  ['healthyMaxPct', 'Start, % of uninjured max', (v) => `${v} %`, 'Starting target when no pre-injury baseline is entered. The book only says "extremely low load" (p. 182).'],
+  ['warmupPct', 'Warm-up set load', (v) => `${v} %`, "Of today's target, 1 set × 3 reps (first grip is a warm-up, p. 118)."],
+  ['warmupRest', 'Rest after warm-up', (v) => `${v} s`, null],
+  ['bandPct', 'Target band', (v) => `± ${v} %`, 'Shown on the gauge during reps.'],
+  ['hitPct', 'Rep counts as hit', (v) => `${v} % in band`, 'Share of the 10 s pull spent inside the band.'],
+  ['overshootPct', 'Overshoot warning', (v) => `+${v} %`, 'Load slowly, no jerky moves (p. 115). A tone plays above this.'],
+  ['painRaiseMax', 'Raise only if pain ≤', (v) => `${v} / 10`, 'Mild discomfort just past comfort is the aim (p. 182).'],
+  ['painDropMin', 'Drop a step if pain ≥', (v) => `${v} / 10`, 'Sharp pain always drops a step and ends the session (p. 176).'],
+];
+function rehabGroup(view) {
+  const o = settings.rehabOptions();
+  return h('section', { class: 'set-group' }, h('h2', {}, 'Rehab (Inferred values)'),
+    h('p', { class: 'set-sub wide' }, 'These are judgement calls, not numbers from the book. Each session saves the values it used.'),
+    REHAB_ROWS.map(([k, label, format, sub]) => row(label, stepper(o[k], { ...REHAB_INFERRED[k], format }, (v) => settings.setRehab(k, v)), sub)),
+    h('button', { class: 'link-btn', onclick: () => { settings.set('rehab', {}); view.replaceChildren(); mountSettings(view); toast('Rehab defaults restored'); } },
+      `Restore rehab defaults (+${REHAB_DEFAULTS.step} kg, ±${REHAB_DEFAULTS.bandPct} %, +${REHAB_DEFAULTS.overshootPct} %)`));
 }
 
 // ---- Debug -------------------------------------------------------------------------------------

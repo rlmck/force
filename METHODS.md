@@ -57,8 +57,78 @@ F is treated as piecewise linear between the real, irregular timestamps. Segment
 - **Incomplete or aborted**: fewer than 24 reps.
 - **No pull** on a rep, or **patchy signal**.
 
+## Rehab
+
+The Rehab tab runs stage 4 ("progressive rehab") of the five-stage rehab in *The Rock Climber's Training Manual* (Anderson). Page numbers are the book's. Rows marked **Inferred** are judgement calls, not from the book; they can be changed in Settings → Rehab, and each session saves the values it used. Every number is in the frozen `REHAB_DEFAULTS` object in `core.js`.
+
+This is not medical advice or a diagnosis. The app shows the book's safety notes when a block is created and under the info button.
+
+### Context
+
+- Stage 1 is at least 1, and generally no more than 4, weeks of rest (p. 181). Start rehab only once major swelling has gone and basic range of movement is back (p. 182). The form warns if the rest entered is under 1 week.
+- The model is the book's A2 pulley example: 2 weeks' complete rest, then 4 weeks of conservative, progressive hangboarding starting at half the normal starting load, with an extra rest day each week (p. 182).
+
+### Schedule
+
+| Rule | Value | Source |
+|---|---|---|
+| Sessions | 7 over 28 days, day 1, 5, 9, 13, 17, 21, 25 | p. 182 |
+| Spacing | Every 4th day: 3 full rest days between sessions | p. 182 (normal hangboard rule is 2, p. 126) |
+| Rest days | No other finger training. Light aerobic exercise is fine | p. 126 |
+
+`rehabSchedule(startDate)` gives the 7 planned dates. `rehabPlan()` re-plans the pending sessions from the last one done. A planned day that has passed is shown as missed and the next session moves to today. Starting before 3 full rest days have passed shows a warning, but is allowed.
+
+### Each session
+
+1. **Pre-session check**: swelling, sharp pain, reduced range of movement, or aches that lasted many hours after the last session (p. 77, 177). Any yes shows the stop message and the session does not start.
+2. **Warm-up checklist** (not timed): warm the finger (light exercise, heat pad or warm water), move it through its pain-free range, increasing the range as it warms, then very light stretching (p. 182). Optional H-tape: tape supports the A2 and A3 pulleys and is appropriate with an existing injury (p. 180).
+3. **Warm-up set**: 1 × 3 reps at **50 %** of today's target (**Inferred**, from the first grip being a warm-up, p. 118), followed by 60 s rest (**Inferred**).
+4. **Working sets**: **3 × 6 reps of 10 s pull / 5 s rest**, 3 min between sets. 10 s on / 5 s off and 6 reps per set are the beginner hangboard routine (p. 118–119); rehab uses more reps than normal training (p. 182); 18 reps sits inside the book's 15–20 range (p. 111). Injured hand only (**Inferred**). Avoid the closed crimp (p. 116) and holds that twist the fingers (p. 116–117).
+5. **After each working set**: pain 0–10, any sharp pain, and "did all reps hit the target?" (auto-filled from the data, editable). Sharp pain during a set ends that set and skips the remaining sets (p. 176).
+6. **Cool-down checklist**: ice the finger (p. 181) and repeat the range-of-movement exercises (p. 182).
+
+The rest timer between sets can only be skipped by holding a button. The signal check, re-zero before each set, wake lock and "don't leave while running" guard are the same as the CF test.
+
+### Live guidance and per-rep metrics
+
+- The gauge shows the target and a band of **± 10 %** (**Inferred**).
+- Load slowly, with no jerky or sudden moves (p. 115). Going above target **+ 20 %** (**Inferred**) during a pull plays a warning tone and flags the rep as "overshoot".
+- Each rep goes through the same `analyzeRep` as the CF test, with the protocol `{ reps: 6, work: 10, rest: 5 }`: peak, **mean force over the contraction**, coverage and gaps. The "active" floor is lowered for small targets (`min(2 kg, 40 % of target)`).
+- **Time in band** = share of the 10 s pull window with force inside the band, F piecewise linear between real timestamps (exact per segment).
+- A rep **hits** the target when time in band ≥ **60 %** (**Inferred**). Time in band is used rather than the contraction mean, because the slow load-in the book asks for pulls the mean down.
+
+### Loads
+
+**Starting target**, rounded down to 0.5 kg:
+
+1. With a pre-injury baseline for this grip and hand (the load for a normal 6 × 10 s set): **50 %** of it (p. 182).
+2. Otherwise **20 % of the uninjured hand's max** pull on the same grip (**Inferred**). The book only says "extremely low load (perhaps just the weight of the limb)" (p. 182) and "start too light rather than too heavy" (p. 115). The max can be measured with the Pull screen ("Measure now") or typed in.
+3. Otherwise the user sets it.
+
+The target can always be lowered before a session, and is never raised above what the user confirms.
+
+**Progression after each session** (`nextTarget`, **Inferred**, built on the book's rules):
+
+| Result | Next target |
+|---|---|
+| All 18 working reps hit, and max pain ≤ 2/10 (mild discomfort just past comfort is the aim, p. 182) | **+ 1 kg** (setting, 0.5–2.5 kg; the book's training step is 2.5 kg, p. 115, but rehab uses vastly reduced loads, p. 180) |
+| Pain 3–4, or reps missed | Repeat |
+| Pain ≥ 5, or any sharp pain | Drop one step, and show the warning signs |
+| Two drops in a row | Stop message: "Pause the programme. Rest, and get the finger assessed by a sports physio or hand specialist before continuing." |
+
+Listen to your body to decide the load and when to raise it (p. 181). Going slightly too hard usually costs weeks (p. 183).
+
+A session counts toward the block if at least one working set was done, or if it ended with sharp pain or pain ≥ 5. Aborted sessions with no working sets, and sessions interrupted by the app closing, are saved but don't count.
+
+### End of block
+
+- Target, pain and reps per session, and the last target as a % of the uninjured hand's max when known. In the book's example, after two 4-week rounds the finger tested at about 80 % of its previous strength (p. 182). The app does not prompt a max test of the injured finger.
+- If progress stalls: a few weeks of moderate climbing (if safe), then another round. Severe injuries may need 3 or more rounds over several months (p. 182–183). The book's example: 3 weeks off, another 4-week round, a month of moderate climbing, then a third round; 6 months in all (p. 182).
+- Stage 5 is a return to normal training at reduced volume. Mild swelling after hard sessions is normal; keep icing and doing range-of-movement work (p. 183).
+
 ## References
 
 - Giles D, Hartley C, Maslen H, et al. *An all-out test to determine finger flexor critical force in rock climbers.* Int J Sports Physiol Perform. 2021;16(7):942–949. doi:10.1123/ijspp.2020-0637. Author copy: <https://eprints.glos.ac.uk/8771>
 - Giles D, et al. *The determination of finger-flexor critical force in rock climbers.* Int J Sports Physiol Perform. 2019. <https://eprints.glos.ac.uk/6380/>
 - Baláš J, Gajdošík J, Javorský T, Berta P, Feldmann A. *Measuring critical force in sport climbers: a validation study of the 4 min all-out test on finger flexors.* Eur J Appl Physiol. 2024;124:2787–2798. <https://link.springer.com/article/10.1007/s00421-024-05490-7>
+- Anderson M, Anderson M. *The Rock Climber's Training Manual: A Guide to Continuous Climbing Improvement.* Fixed Pin Publishing, 2014. Page numbers as cited in the Rehab section.

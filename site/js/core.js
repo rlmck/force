@@ -1,7 +1,7 @@
 // Force — pure analysis functions. No DOM, no browser APIs: everything here runs in Node tests too.
 // Times are in seconds, forces in kg. Sample arrays are [[t, f], ...] sorted by t.
 
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.1.0';
 export const KG_TO_N = 9.80665;
 
 // ---------------------------------------------------------------------------------------------
@@ -284,7 +284,7 @@ const LEAD = 0.5; // contraction may begin up to 0.5 s before the cue
 const LAG = 1.0; // …and its tail may run 1 s past the cue
 const ACTIVE_MIN = 2; // kg — below this nobody is really pulling
 
-export function analyzeRep(samples, i, { restLimit = 3, protocol = CF_PROTOCOL, pairGap = QUALITY_RULES.pairGap } = {}) {
+export function analyzeRep(samples, i, { restLimit = 3, protocol = CF_PROTOCOL, pairGap = QUALITY_RULES.pairGap, activeMin = ACTIVE_MIN } = {}) {
   const w = repWindow(i, protocol);
   const lo = w.start - LEAD;
   const hi = w.end + LAG;
@@ -315,8 +315,8 @@ export function analyzeRep(samples, i, { restLimit = 3, protocol = CF_PROTOCOL, 
   };
   if (!valid) rep.flags.push('patchy');
 
-  if (peak >= ACTIVE_MIN) {
-    const thr = Math.max(ACTIVE_MIN, 0.25 * peak);
+  if (peak >= activeMin) {
+    const thr = Math.max(activeMin, 0.25 * peak);
     const all = samples;
     let a = all.findIndex(([t, f]) => t >= lo && t <= hi && f >= thr);
     let b = -1;
@@ -512,6 +512,264 @@ export function cfDefinition({ endReps, correction, metric }) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Finger pulley rehab (stage 4 "progressive rehab", The Rock Climber's Training Manual, Anderson)
+// Page numbers are the book's. Values marked Inferred are judgement calls, editable in Settings.
+// ---------------------------------------------------------------------------------------------
+export const REHAB_DEFAULTS = Object.freeze({
+  // Schedule
+  sessions: 7, // 7 sessions over 28 days
+  spacingDays: 4, // one session every 4th day = 3 full rest days (p. 182; normal hangboard rule is 2, p. 126)
+  blockDays: 28, // 4 weeks of progressive hangboarding (p. 182)
+  minRestWeeks: 1, // at least 1, generally no more than 4 weeks of rest first (p. 181)
+  // Session structure
+  protocol: Object.freeze({ reps: 6, work: 10, rest: 5 }), // 10 s on / 5 s off, 6 reps (p. 118–119)
+  workSets: 3, // 3 × 6 = 18 reps, inside the 15–20 range (p. 111); rehab uses more reps (p. 182)
+  setRest: 180, // 3 min between sets (s)
+  warmupReps: 3, // first grip is a warm-up at similar loads (p. 118)
+  countdown: 5, // s before each set
+  // Loads
+  baselinePct: 50, // half the normal starting load (p. 182)
+  minTarget: 0.5, // kg: never prescribe less than this
+  // Inferred (editable in Settings)
+  warmupPct: 50, // warm-up set at 50 % of today's target
+  warmupRest: 60, // s after the warm-up set
+  bandPct: 10, // target band ± %
+  overshootPct: 20, // warning above target + %
+  hitPct: 60, // a rep hits the target when force is in the band for ≥ this % of the 10 s pull
+  healthyMaxPct: 20, // starting target as % of the uninjured hand's max (book: "extremely low load", p. 182)
+  step: 1, // kg per raise (book's training step is 2.5 kg, p. 115; rehab uses vastly reduced loads, p. 180)
+  painRaiseMax: 2, // raise only if max pain ≤ this (mild discomfort is the aim, p. 182)
+  painDropMin: 5, // drop if max pain ≥ this
+  dropsToStop: 2, // drops in a row → stop message
+});
+export const REHAB_INFERRED = Object.freeze({
+  step: { min: 0.5, max: 2.5, step: 0.5 },
+  warmupPct: { min: 30, max: 70, step: 5 },
+  warmupRest: { min: 30, max: 180, step: 15 },
+  bandPct: { min: 5, max: 20, step: 1 },
+  overshootPct: { min: 10, max: 40, step: 5 },
+  hitPct: { min: 40, max: 90, step: 10 },
+  healthyMaxPct: { min: 10, max: 30, step: 5 },
+  painRaiseMax: { min: 0, max: 3, step: 1 },
+  painDropMin: { min: 4, max: 8, step: 1 },
+});
+
+/** REHAB_DEFAULTS with the user's overrides for the Inferred values (clamped to their ranges). */
+export function rehabOptions(over = {}) {
+  const o = { ...REHAB_DEFAULTS };
+  for (const [k, r] of Object.entries(REHAB_INFERRED)) {
+    const v = Number(over?.[k]);
+    if (over?.[k] != null && Number.isFinite(v)) o[k] = Math.min(r.max, Math.max(r.min, v));
+  }
+  if (o.painDropMin <= o.painRaiseMax) o.painDropMin = o.painRaiseMax + 1;
+  return o;
+}
+
+const round1 = (x) => Math.round(x * 10) / 10;
+const floorHalf = (x) => Math.floor(x * 2 + 1e-9) / 2;
+
+// ---- dates (local calendar days as 'YYYY-MM-DD') ----
+const dayMs = 86400000;
+function isoToUTC(iso) {
+  const [y, m, d] = String(iso).slice(0, 10).split('-').map(Number);
+  return Date.UTC(y, m - 1, d);
+}
+const utcToIso = (ms) => new Date(ms).toISOString().slice(0, 10);
+export const addDays = (iso, n) => utcToIso(isoToUTC(iso) + n * dayMs);
+export const daysBetween = (a, b) => Math.round((isoToUTC(b) - isoToUTC(a)) / dayMs);
+export function localISO(d = new Date()) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** The planned block: 7 sessions, one every 4th day from the start date (day 1, 5, 9 … 25). */
+export function rehabSchedule(startDate, opts = {}) {
+  const o = rehabOptions(opts);
+  return Array.from({ length: o.sessions }, (_, i) => ({ index: i, day: i * o.spacingDays + 1, date: addDays(startDate, i * o.spacingDays) }));
+}
+
+/**
+ * Where the block stands today. `done` = dates of the sessions that count, in order.
+ * Pending sessions are re-planned from the last one done (rehab "adjusts from there", p. 182).
+ * A planned day that has passed is 'missed' and the next session moves to today.
+ */
+export function rehabPlan({ startDate, done = [], today }, opts = {}) {
+  const o = rehabOptions(opts);
+  const sessions = [];
+  const missed = [];
+  const last = done.length ? done[done.length - 1] : null;
+  const earliest = last ? addDays(last, o.spacingDays) : startDate;
+  let anchor = earliest;
+  if (done.length < o.sessions && anchor < today) {
+    missed.push(anchor);
+    anchor = today;
+  }
+  for (let i = 0; i < o.sessions; i++) {
+    if (i < done.length) sessions.push({ index: i, date: done[i], state: 'done' });
+    else sessions.push({ index: i, date: addDays(anchor, (i - done.length) * o.spacingDays), state: i === done.length ? 'next' : 'planned' });
+  }
+  const complete = done.length >= o.sessions;
+  const restDays = last ? Math.max(0, daysBetween(last, today) - 1) : null; // full rest days since the last session
+  return {
+    sessions,
+    missed,
+    complete,
+    nextIndex: complete ? null : done.length,
+    nextDate: complete ? null : sessions[done.length].date,
+    earliest,
+    restDays,
+    tooSoon: !complete && today < earliest, // fewer than 3 full rest days (or before the start date)
+  };
+}
+
+/** Day cells for the calendar strip: start date to the later of day 28 and the last planned session. */
+export function rehabCalendar(plan, startDate, today, opts = {}) {
+  const o = rehabOptions(opts);
+  const lastPlanned = plan.sessions[plan.sessions.length - 1]?.date || startDate;
+  const n = Math.max(o.blockDays, daysBetween(startDate, lastPlanned) + 1);
+  const byDate = new Map();
+  for (const s of plan.sessions) if (!byDate.has(s.date) || s.state === 'done') byDate.set(s.date, s);
+  return Array.from({ length: n }, (_, k) => {
+    const date = addDays(startDate, k);
+    const s = byDate.get(date);
+    let state = s ? s.state : 'rest';
+    if (!s && plan.missed.includes(date)) state = 'missed';
+    return { date, day: k + 1, state, session: s ? s.index : null, today: date === today };
+  });
+}
+
+/**
+ * Starting target: 50 % of the pre-injury baseline for this grip and hand (p. 182), otherwise
+ * 20 % (Inferred) of the uninjured hand's max. Rounded down to 0.5 kg. null when neither is known.
+ */
+export function startingTarget({ baseline, healthyMax } = {}, opts = {}) {
+  const o = rehabOptions(opts);
+  const pick = (from, pct, basis) => ({ target: Math.max(o.minTarget, floorHalf((from * pct) / 100)), basis, pct, from });
+  if (baseline > 0) return pick(baseline, o.baselinePct, 'baseline');
+  if (healthyMax > 0) return pick(healthyMax, o.healthyMaxPct, 'healthy');
+  return { target: null, basis: null, pct: null, from: null };
+}
+
+/**
+ * Progression after a session (Inferred, built on the book's rules).
+ * result: { allHit, maxPain, sharp, prevDrops }
+ *  - all reps in band and pain ≤ painRaiseMax → raise by `step`
+ *  - pain ≥ painDropMin or sharp pain → drop one step; `dropsToStop` drops in a row → stop
+ *  - otherwise (pain in between, or reps missed) → repeat
+ */
+export function nextTarget(prev, result = {}, opts = {}) {
+  const o = rehabOptions(opts);
+  const pain = Number.isFinite(result.maxPain) ? result.maxPain : null;
+  const prevDrops = result.prevDrops || 0;
+  if (result.sharp || (pain != null && pain >= o.painDropMin)) {
+    const drops = prevDrops + 1;
+    const target = Math.max(o.minTarget, round1(prev - o.step));
+    const why = result.sharp ? 'Sharp pain' : `Pain ${pain}/10`;
+    if (drops >= o.dropsToStop) return { action: 'stop', target, drops, reason: `${why}, and the second drop in a row.` };
+    return { action: 'drop', target, drops, reason: `${why}: dropping one step.` };
+  }
+  if (result.allHit && pain != null && pain <= o.painRaiseMax) return { action: 'raise', target: round1(prev + o.step), drops: 0, reason: `All reps in the band with pain ${pain}/10.` };
+  const reason = !result.allHit ? 'Some reps missed the target band: repeat the same target.' : pain == null ? 'No pain rating: repeat the same target.' : `Pain ${pain}/10: repeat the same target.`;
+  return { action: 'repeat', target: round1(prev), drops: 0, reason };
+}
+
+/**
+ * Fraction of [lo, hi] for which F was inside [fLo, fHi], treating F as piecewise linear
+ * between real timestamps (exact for each straight segment).
+ */
+export function timeInBand(samples, lo, hi, fLo, fHi) {
+  if (hi <= lo) return 0;
+  let inside = 0;
+  for (let i = 0; i < samples.length - 1; i++) {
+    const [ta, fa] = samples[i];
+    const [tb, fb] = samples[i + 1];
+    if (tb <= lo || ta >= hi || tb <= ta) continue;
+    const t0 = Math.max(ta, lo);
+    const t1 = Math.min(tb, hi);
+    const f0 = fa + ((fb - fa) * (t0 - ta)) / (tb - ta);
+    const f1 = fa + ((fb - fa) * (t1 - ta)) / (tb - ta);
+    const dt = t1 - t0;
+    if (Math.abs(f1 - f0) < 1e-12) {
+      if (f0 >= fLo && f0 <= fHi) inside += dt;
+      continue;
+    }
+    const a = Math.min(f0, f1);
+    const b = Math.max(f0, f1);
+    const overlap = Math.max(0, Math.min(b, fHi) - Math.max(a, fLo));
+    inside += (dt * overlap) / (b - a);
+  }
+  return Math.max(0, Math.min(1, inside / (hi - lo)));
+}
+
+/** Band limits around a target. */
+export function rehabBand(target, opts = {}) {
+  const o = rehabOptions(opts);
+  return { lo: target * (1 - o.bandPct / 100), hi: target * (1 + o.bandPct / 100), over: target * (1 + o.overshootPct / 100) };
+}
+
+/**
+ * One rehab set through the CF rep analysis, with the rehab protocol.
+ * A rep "hits" when force was inside the band for at least `hitPct` % of the pull window. (Time in band rather
+ * than contraction mean, because the slow load-in the book asks for, p. 115, pulls the mean down.)
+ */
+export function analyzeRehabSet(samples, { target, protocol = REHAB_DEFAULTS.protocol, repsCompleted, ...opts } = {}) {
+  const o = rehabOptions(opts);
+  const sorted = [...samples].sort((a, b) => a[0] - b[0]);
+  const total = totalDuration(protocol);
+  const typical = typicalInterval(sorted.filter(([t]) => t >= 0 && t <= total));
+  const pairGap = Math.max(QUALITY_RULES.pairGap, typical ? typical * QUALITY_RULES.slowFactor : 0);
+  const band = rehabBand(target, o);
+  const activeMin = Math.min(ACTIVE_MIN, Math.max(0.3, 0.4 * target));
+  const restLimit = Math.max(1, 0.3 * target);
+  const n = Math.max(0, Math.min(protocol.reps, repsCompleted ?? protocol.reps));
+  const reps = [];
+  for (let i = 0; i < n; i++) {
+    const r = analyzeRep(sorted, i, { protocol, pairGap, activeMin, restLimit });
+    const w = repWindow(i, protocol);
+    r.timeInBand = timeInBand(sorted, w.start, w.end, band.lo, band.hi);
+    const win = samplesIn(sorted, w.start - LEAD, w.end + LAG);
+    r.overshoot = win.some(([, f]) => f > band.over);
+    if (r.overshoot) r.flags.push('overshoot');
+    r.hit = !r.flags.includes('no-pull') && r.timeInBand >= o.hitPct / 100;
+    if (!r.hit && !r.flags.includes('no-pull')) {
+      const mid = median(samplesIn(sorted, w.start + 1, w.end).map((x) => x[1]));
+      r.flags.push(mid < band.lo ? 'low' : mid > band.hi ? 'high' : 'unsteady');
+    }
+    reps.push(r);
+  }
+  const hits = reps.filter((r) => r.hit).length;
+  return {
+    target,
+    protocol,
+    band,
+    reps,
+    planned: protocol.reps,
+    completed: n,
+    hits,
+    allHit: n === protocol.reps && hits === protocol.reps,
+    overshoots: reps.filter((r) => r.overshoot).map((r) => r.index),
+    meanForce: reps.length ? mean(reps.map((r) => r.mean)) : null,
+    timeInBand: reps.length ? mean(reps.map((r) => r.timeInBand)) : null,
+    patchy: reps.filter((r) => !r.valid).length,
+    pairGap,
+  };
+}
+
+/**
+ * Session totals for the progression rule. sets: [{kind: 'warmup'|'work', repsCompleted, allHit, pain, sharp}]
+ * `allHit` per set is the user's (auto-filled, editable) answer.
+ */
+export function summarizeRehabSession(sets, opts = {}) {
+  const o = rehabOptions(opts);
+  const work = sets.filter((s) => s.kind === 'work');
+  const planned = o.workSets * o.protocol.reps;
+  const completed = work.reduce((n, s) => n + (s.repsCompleted || 0), 0);
+  const repsHit = work.reduce((n, s) => n + (Number.isFinite(s.repsHit) ? s.repsHit : s.allHit ? s.repsCompleted || 0 : 0), 0);
+  const pains = sets.map((s) => s.pain).filter((p) => Number.isFinite(p));
+  const allHit = work.length === o.workSets && work.every((s) => s.allHit === true && s.repsCompleted >= o.protocol.reps);
+  return { planned, completed, repsHit, allHit, maxPain: pains.length ? Math.max(...pains) : null, sharp: sets.some((s) => s.sharp), workSetsDone: work.length };
+}
+
+// ---------------------------------------------------------------------------------------------
 // Export helpers
 // ---------------------------------------------------------------------------------------------
 const csvCell = (v) => {
@@ -520,25 +778,44 @@ const csvCell = (v) => {
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 
-export const CSV_HEADER = ['record_id', 'type', 'date', 'name', 'hand', 'index', 'start_s', 'peak_kg', 'mean_kg', 'impulse_kgs', 'wprime_kgs', 'coverage_pct', 'max_gap_s', 'samples', 'valid', 'in_cf', 'flags', 'cf_kg', 'end_test_force_kg'];
+export const CSV_HEADER = [
+  'record_id', 'type', 'date', 'name', 'hand', 'index', 'start_s', 'peak_kg', 'mean_kg', 'impulse_kgs', 'wprime_kgs', 'coverage_pct', 'max_gap_s', 'samples', 'valid', 'in_cf', 'flags', 'cf_kg', 'end_test_force_kg',
+  'block_id', 'session', 'set', 'target_kg', 'time_in_band_pct', 'hit', 'pain', 'sharp_pain',
+];
 
-/** One row per pull or per rep. `analyze(record)` must return analyzeCF output for CF records. */
+/**
+ * One row per pull, per CF rep and per rehab rep. `analyze(record)` must return analyzeCF output for CF records.
+ * Rehab rows use the protocol and band stored with each session.
+ */
 export function recordsToCSV(records, analyze) {
   const rows = [CSV_HEADER.join(',')];
+  const push = (o) => rows.push(CSV_HEADER.map((k) => csvCell(o[k])).join(','));
   for (const rec of records) {
     const date = new Date(rec.createdAt).toISOString();
     if (rec.type === 'pulls') {
-      rec.pulls.forEach((p, k) => {
-        rows.push([rec.id, 'pull', date, p.name || '', p.hand, k + 1, p.start, p.peak, '', '', '', '', '', '', '', '', '', '', ''].map(csvCell).join(','));
-      });
+      rec.pulls.forEach((p, k) => push({ record_id: rec.id, type: 'pull', date, name: p.name || '', hand: p.hand, index: k + 1, start_s: p.start, peak_kg: p.peak }));
     } else if (rec.type === 'cf') {
       const a = analyze(rec);
       for (const r of a.reps) {
-        rows.push(
-          [rec.id, 'cf-rep', date, rec.meta?.name || '', rec.meta?.hand || '', r.index + 1, r.start, r.peak, r.mean, r.impulse, r.wPrime ?? '', r.coverage * 100, r.maxGap, r.samples, r.valid ? 1 : 0, a.included.includes(r.index) ? 1 : 0, r.flags.join(' '), a.cf ?? '', a.endTestForce ?? '']
-            .map(csvCell)
-            .join(','),
-        );
+        push({
+          record_id: rec.id, type: 'cf-rep', date, name: rec.meta?.name || '', hand: rec.meta?.hand || '', index: r.index + 1, start_s: r.start, peak_kg: r.peak, mean_kg: r.mean,
+          impulse_kgs: r.impulse, wprime_kgs: r.wPrime, coverage_pct: r.coverage * 100, max_gap_s: r.maxGap, samples: r.samples, valid: r.valid ? 1 : 0,
+          in_cf: a.included.includes(r.index) ? 1 : 0, flags: r.flags.join(' '), cf_kg: a.cf, end_test_force_kg: a.endTestForce,
+        });
+      }
+    } else if (rec.type === 'rehab-session') {
+      let w = 0;
+      for (const set of rec.sets || []) {
+        const label = set.kind === 'warmup' ? 'W' : String(++w);
+        const a = analyzeRehabSet(set.samples || [], { ...(rec.options || {}), target: set.target, protocol: set.protocol, repsCompleted: set.repsCompleted });
+        for (const r of a.reps) {
+          push({
+            record_id: rec.id, type: 'rehab-rep', date, name: rec.meta?.name || '', hand: rec.meta?.hand || '', index: r.index + 1, start_s: r.start, peak_kg: r.peak, mean_kg: r.mean,
+            impulse_kgs: r.impulse, coverage_pct: r.coverage * 100, max_gap_s: r.maxGap, samples: r.samples, valid: r.valid ? 1 : 0, flags: r.flags.join(' '),
+            block_id: rec.blockId, session: (rec.sessionIndex ?? 0) + 1, set: label, target_kg: set.target, time_in_band_pct: r.timeInBand * 100, hit: r.hit ? 1 : 0,
+            pain: set.pain, sharp_pain: set.sharp ? 1 : 0,
+          });
+        }
       }
     }
   }

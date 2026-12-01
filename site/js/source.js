@@ -194,6 +194,13 @@ class ForceSource extends EventTarget {
   simStartCF(t0) {
     if (this.mode === 'sim') this.model.startCF(t0);
   }
+  /** Simulator: one rehab set (the fake climber pulls to `target`; ~1 in 8 reps overshoots for demo). */
+  simStartSet(t0, protocol, target) {
+    if (this.mode !== 'sim') return;
+    const overshootReps = [];
+    for (let i = 0; i < protocol.reps; i++) if (Math.random() < 0.12) overshootReps.push(i);
+    this.model.startSet(t0, protocol, target, { overshootReps });
+  }
   simQuiet(on) {
     if (this.mode === 'sim') this.model.quiet = on;
   }

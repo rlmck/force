@@ -1,5 +1,5 @@
 // Settings (localStorage) and records (IndexedDB).
-import { APP_VERSION, CF_DEFAULTS } from './core.js';
+import { APP_VERSION, CF_DEFAULTS, rehabOptions } from './core.js';
 
 const DEFAULTS = {
   units: 'kg',
@@ -11,6 +11,7 @@ const DEFAULTS = {
   vibration: true,
   simulator: false,
   setupSeen: false,
+  rehab: {}, // overrides for the Inferred values in REHAB_DEFAULTS
 };
 const KEY = 'force.settings';
 
@@ -28,6 +29,10 @@ export const settings = (() => {
     },
     onChange: (fn) => (listeners.add(fn), () => listeners.delete(fn)),
     analysisOptions: () => ({ endReps: data.endReps, correction: data.correction, metric: data.metric }),
+    rehabOptions: () => rehabOptions(data.rehab || {}),
+    setRehab(k, v) {
+      this.set('rehab', { ...(data.rehab || {}), [k]: v });
+    },
   };
 })();
 
@@ -67,7 +72,7 @@ export const newId = (prefix) => `${prefix}-${Date.now().toString(36)}-${Math.ra
 export function recentNames(records) {
   const names = [];
   for (const r of records) {
-    const list = r.type === 'cf' ? [r.meta?.name] : (r.pulls || []).map((p) => p.name);
+    const list = r.type === 'pulls' ? (r.pulls || []).map((p) => p.name) : [r.meta?.name];
     for (const n of list) if (n && !names.includes(n)) names.push(n);
   }
   return names.slice(0, 20);

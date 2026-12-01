@@ -29,10 +29,14 @@ export class SimModel {
     this.cfStart = null;
     this.quiet = false; // hands off (signal check before a test)
     this.reps = [];
-    this.protocol = opts.protocol || CF_PROTOCOL;
+    this.baseProtocol = opts.protocol || CF_PROTOCOL;
+    this.protocol = this.baseProtocol;
+    this.wobbleAmp = 1;
   }
   startCF(t0) {
     const r = this.rng;
+    this.protocol = this.baseProtocol;
+    this.wobbleAmp = 1;
     this.cfStart = t0;
     this.reps = [];
     for (let i = 0; i < this.protocol.reps; i++) {
@@ -44,12 +48,36 @@ export class SimModel {
       });
     }
   }
+  /**
+   * A rehab set: the climber loads slowly to `target` and holds it on each pull of `protocol`.
+   * opts: { overshootReps: [rep indexes that spike ~30 % over], stopAfter: reps pulled before letting go,
+   *         accuracy: SD of the per-rep plateau as a fraction of target }
+   */
+  startSet(t0, protocol, target, { overshootReps = [], stopAfter = protocol.reps, accuracy = 0.025 } = {}) {
+    const r = this.rng;
+    this.protocol = protocol;
+    this.wobbleAmp = Math.min(1, 0.04 + target / 120);
+    this.cfStart = t0;
+    this.reps = [];
+    for (let i = 0; i < protocol.reps; i++) {
+      this.reps.push({
+        plateau: i >= stopAfter ? 0 : target * (1 + accuracy * gauss(r)),
+        spike: overshootReps.includes(i) ? 1.32 : 1,
+        delay: 0.3 + 0.3 * r(),
+        rise: 0.9, // slow load-in, no jerky moves (p. 115)
+        release: 0.05 + 0.2 * r(),
+        fade: 0,
+      });
+    }
+  }
   stopCF() {
     this.cfStart = null;
     this.quiet = false;
+    this.protocol = this.baseProtocol;
+    this.wobbleAmp = 1;
   }
   wobble(t) {
-    return 0.45 * Math.sin(t * 7.3) + 0.3 * Math.sin(t * 2.1 + 1);
+    return this.wobbleAmp * (0.45 * Math.sin(t * 7.3) + 0.3 * Math.sin(t * 2.1 + 1));
   }
   forceAt(t) {
     const p = this.protocol;
@@ -62,10 +90,11 @@ export class SimModel {
       const r = this.reps[i];
       const on = r.delay;
       const off = p.work + r.release;
-      if (x < on || x > off + 0.35) return this.offset;
-      const rise = clamp((x - on) / 0.35, 0, 1);
+      if (x < on || x > off + 0.35 || !r.plateau) return this.offset;
+      const rise = clamp((x - on) / (r.rise || 0.35), 0, 1);
       const fall = x > off ? clamp(1 - (x - off) / 0.35, 0, 1) : 1;
-      const level = r.plateau * (1 + r.fade / 2 - (r.fade * (x - on)) / (off - on));
+      let level = r.plateau * (1 + r.fade / 2 - (r.fade * (x - on)) / (off - on));
+      if (r.spike > 1 && x > on + 1.2 && x < on + 2.4) level *= r.spike;
       return this.offset + Math.min(rise, fall) * (level + this.wobble(t));
     }
     if (this.quiet) return this.offset;

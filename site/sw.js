@@ -1,9 +1,9 @@
 // Offline app shell: network first with a short timeout, falling back to the cache.
-const VERSION = 'force-1.0.0-3';
+const VERSION = 'force-1.1.0-1';
 const SHELL = [
   './', './index.html', './styles.css', './manifest.webmanifest',
   './js/app.js', './js/core.js', './js/sim.js', './js/source.js', './js/store.js', './js/audio.js', './js/ui.js',
-  './js/screens/pull.js', './js/screens/cf.js', './js/screens/history.js', './js/screens/settings.js',
+  './js/screens/pull.js', './js/screens/cf.js', './js/screens/rehab.js', './js/screens/history.js', './js/screens/settings.js',
   './fonts/BarlowCondensed-SemiBold.ttf', './fonts/BarlowCondensed-Bold.ttf',
   './icons/icon-192.png', './icons/icon-512.png', './icons/maskable-512.png',
 ];

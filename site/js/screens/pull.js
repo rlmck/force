@@ -6,6 +6,15 @@ import { connectScale } from '../app.js';
 
 // One pull session per visit (survives tab switches, not reloads).
 const session = { id: null, createdAt: null, pulls: [], hand: 'L', name: '', peak: null };
+let context = null; // { hand, name, back, label } when another screen sent the user here to measure
+
+/** Open Pull set up for one hand, with a banner linking back (used by Rehab "Measure now"). */
+export function pullFor({ hand, name = '', back, label }) {
+  session.hand = hand;
+  if (name) session.name = name;
+  context = { hand, back, label };
+  location.hash = '#pull';
+}
 
 export function mountPull(view) {
   const num = h('div', { class: 'big-num' }, '—');
@@ -28,7 +37,13 @@ export function mountPull(view) {
   const list = h('ol', { class: 'pull-list' });
   const newSessionBtn = h('button', { class: 'link-btn', onclick: newSession }, 'Start a new session');
 
+  const banner = context
+    ? h('div', { class: 'context-banner' },
+      h('p', {}, context.label),
+      h('a', { class: 'btn small', href: context.back, onclick: () => (context = null) }, '‹ Back'))
+    : null;
   view.append(
+    ...(banner ? [banner] : []),
     h('div', { class: 'pull-stage' }, gauge.el, peakBox),
     h('div', { class: 'pull-controls' }, hand, nameInput, datalist, connectCta, resetBtn, hint),
     h('div', { class: 'pull-session' }, h('div', { class: 'section-head' }, h('h2', {}, 'This session'), newSessionBtn), summary, list),

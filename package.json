@@ -1,12 +1,13 @@
 {
   "name": "force",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "description": "Climbing finger-strength testing PWA for the Weiheng WH-C06 Bluetooth crane scale",
   "scripts": {
     "test": "node --test test/*.test.mjs",
     "sim": "node tools/sim-cf.mjs",
+    "sim-rehab": "node tools/sim-rehab.mjs",
     "serve": "node tools/serve.mjs",
     "icons": "node tools/make-icons.mjs"
   }
