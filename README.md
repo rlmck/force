@@ -10,7 +10,7 @@ Finger-strength testing for climbers using a **Weiheng WH-C06** Bluetooth crane 
 - **History**: everything is stored on the phone (IndexedDB), including raw timestamped samples. Rehab sessions are listed here too. Export as JSON or CSV through the share sheet, and import JSON.
 - **Settings**: units, thresholds, CF definition, sounds and vibration, a **simulator**, and a **Debug** view with raw adverts, packet rate and jitter.
 
-See [PROTOCOL.md](PROTOCOL.md) for how the scale's Bluetooth adverts are decoded, and [METHODS.md](METHODS.md) for the CF, W′, data-quality and rehab rules and references.
+See [PROTOCOL.md](PROTOCOL.md) for how the scale's Bluetooth adverts are decoded, and [METHODS.md](METHODS.md) for the CF, W′, data-quality and rehab rules and references. Developer docs: [ARCHITECTURE.md](ARCHITECTURE.md), [BACKLOG.md](BACKLOG.md), [CHANGELOG.md](CHANGELOG.md), and [CLAUDE.md](CLAUDE.md) for working with Claude Code.
 
 ## Turn on scanning in Chrome (Android)
 

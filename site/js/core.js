@@ -726,8 +726,8 @@ export function analyzeRehabSet(samples, { target, protocol = REHAB_DEFAULTS.pro
     const r = analyzeRep(sorted, i, { protocol, pairGap, activeMin, restLimit });
     const w = repWindow(i, protocol);
     r.timeInBand = timeInBand(sorted, w.start, w.end, band.lo, band.hi);
-    const win = samplesIn(sorted, w.start - LEAD, w.end + LAG);
-    r.overshoot = win.some(([, f]) => f > band.over);
+    // Same window as the live tone: the pull phase only, so a spike after the rest cue is not an overshoot.
+    r.overshoot = samplesIn(sorted, w.start, w.end).some(([, f]) => f > band.over);
     if (r.overshoot) r.flags.push('overshoot');
     r.hit = !r.flags.includes('no-pull') && r.timeInBand >= o.hitPct / 100;
     if (!r.hit && !r.flags.includes('no-pull')) {
@@ -757,6 +757,7 @@ export function analyzeRehabSet(samples, { target, protocol = REHAB_DEFAULTS.pro
 /**
  * Session totals for the progression rule. sets: [{kind: 'warmup'|'work', repsCompleted, allHit, pain, sharp}]
  * `allHit` per set is the user's (auto-filled, editable) answer.
+ * `workSetsDone` counts working sets with at least one rep done (a set aborted in its countdown is not done).
  */
 export function summarizeRehabSession(sets, opts = {}) {
   const o = rehabOptions(opts);
@@ -766,7 +767,7 @@ export function summarizeRehabSession(sets, opts = {}) {
   const repsHit = work.reduce((n, s) => n + (Number.isFinite(s.repsHit) ? s.repsHit : s.allHit ? s.repsCompleted || 0 : 0), 0);
   const pains = sets.map((s) => s.pain).filter((p) => Number.isFinite(p));
   const allHit = work.length === o.workSets && work.every((s) => s.allHit === true && s.repsCompleted >= o.protocol.reps);
-  return { planned, completed, repsHit, allHit, maxPain: pains.length ? Math.max(...pains) : null, sharp: sets.some((s) => s.sharp), workSetsDone: work.length };
+  return { planned, completed, repsHit, allHit, maxPain: pains.length ? Math.max(...pains) : null, sharp: sets.some((s) => s.sharp), workSetsDone: work.filter((s) => s.repsCompleted > 0).length };
 }
 
 // ---------------------------------------------------------------------------------------------

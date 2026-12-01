@@ -500,6 +500,7 @@ async function startSession(block) {
     live: null,
     restEnd: null,
     ending: false,
+    preSharp: undefined,
   };
   location.hash = '#rehab/run';
 }
@@ -911,7 +912,7 @@ function betweenView(view, go) {
   const timerEl = h('div', { class: 'rest-clock' });
   const skip = holdButton('Hold to skip rest', 1200, () => { run.restEnd = now(); });
   const endLink = h('button', { class: 'link-btn', onclick: async () => {
-    if (!(await confirmSheet('End the session here?', 'The remaining sets are skipped. The session still counts if you finished a working set, and the target stays the same next time.', 'End session'))) return;
+    if (!(await confirmSheet('End the session here?', 'The remaining sets are skipped. The session counts if you did at least one rep of a working set, and the target stays the same next time unless pain was high.', 'End session'))) return;
     run.record.endedEarly = true;
     run.ending = 'ended';
     go('between');
@@ -944,8 +945,13 @@ function betweenView(view, go) {
     h('div', { class: 'form-row' }, h('span', { class: 'form-label' }, 'Pain during this set (0 = none, 10 = worst)'), painPicker(set.pain, (v) => { set.pain = v; persist(); refresh(); })),
     h('div', { class: 'q-row' }, h('span', {}, 'Any sharp pain?'), yesNo(set.sharp, (v) => {
       set.sharp = v;
-      if (v) run.ending = 'sharp';
-      else if (run.ending === 'sharp') run.ending = run.setIdx >= run.plan.length - 1 ? 'done' : run.record.aborted ? 'aborted' : false;
+      if (v) {
+        if (run.ending !== 'sharp') run.preSharp = run.ending; // so "No" restores it, e.g. an earlier "End the session here"
+        run.ending = 'sharp';
+      } else if (run.ending === 'sharp') {
+        run.ending = run.preSharp !== undefined ? run.preSharp : run.setIdx >= run.plan.length - 1 ? 'done' : run.record.aborted ? 'aborted' : false;
+        run.preSharp = undefined;
+      }
       if (!run.ending && run.restEnd == null) run.restEnd = now() + (set.kind === 'warmup' ? o.warmupRest : o.setRest);
       persist();
       go('between');
@@ -970,6 +976,7 @@ function betweenView(view, go) {
     if (run.ending) return go('cooldown');
     run.setIdx++;
     run.restEnd = null;
+    run.preSharp = undefined;
     startSet();
     go('set');
   });
