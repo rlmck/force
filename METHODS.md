@@ -92,7 +92,7 @@ The rest timer between sets can only be skipped by holding a button. The signal 
 ### Live guidance and per-rep metrics
 
 - The gauge shows the target and a band of **± 10 %** (**Inferred**).
-- Load slowly, with no jerky or sudden moves (p. 115). Going above target **+ 20 %** (**Inferred**) during a pull plays a warning tone and flags the rep as "overshoot".
+- Load slowly, with no jerky or sudden moves (p. 115). Going above target **+ 20 %** (**Inferred**) during a pull plays a warning tone and flags the rep as "overshoot". Only the 10 s pull window is checked, both live and in the saved analysis, so a spike after the rest cue doesn't count.
 - Each rep goes through the same `analyzeRep` as the CF test, with the protocol `{ reps: 6, work: 10, rest: 5 }`: peak, **mean force over the contraction**, coverage and gaps. The "active" floor is lowered for small targets (`min(2 kg, 40 % of target)`).
 - **Time in band** = share of the 10 s pull window with force inside the band, F piecewise linear between real timestamps (exact per segment).
 - A rep **hits** the target when time in band ≥ **60 %** (**Inferred**). Time in band is used rather than the contraction mean, because the slow load-in the book asks for pulls the mean down.
@@ -118,7 +118,7 @@ The target can always be lowered before a session, and is never raised above wha
 
 Listen to your body to decide the load and when to raise it (p. 181). Going slightly too hard usually costs weeks (p. 183).
 
-A session counts toward the block if at least one working set was done, or if it ended with sharp pain or pain ≥ 5. Aborted sessions with no working sets, and sessions interrupted by the app closing, are saved but don't count.
+A session counts toward the block if at least one rep of a working set was done, or if it ended with sharp pain or pain ≥ 5. Aborted sessions with no working reps (including a working set aborted in its countdown), and sessions interrupted by the app closing, are saved but don't count.
 
 ### End of block
 

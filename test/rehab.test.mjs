@@ -162,6 +162,9 @@ test('analyzeRehabSet: hits, misses, overshoot, low targets', () => {
   const over = analyzeRehabSet(s, { target: 8 });
   assert.deepEqual(over.overshoots, [1]);
   assert.ok(over.reps[1].flags.includes('overshoot'));
+  // a spike just after the rest cue (rep 2 pull ends at 25 s) is not an overshoot: same window as the live tone
+  const late = analyzeRehabSet(synthSet(Array(6).fill(8)).concat([[25.4, 11]]), { target: 8 });
+  assert.deepEqual(late.overshoots, []);
 
   // 1.5 kg target is below the CF 2 kg "active" floor but still analysed
   const tiny = analyzeRehabSet(synthSet(Array(6).fill(1.5)), { target: 1.5 });
@@ -189,6 +192,10 @@ test('summarizeRehabSession uses the per-set answers', () => {
   assert.equal(short.workSetsDone, 2);
   assert.equal(short.sharp, true);
   assert.equal(short.maxPain, 6);
+  // a working set aborted in its countdown (0 reps) is not a set done
+  const aborted = summarizeRehabSession([{ kind: 'warmup', repsCompleted: 3, allHit: true }, work({ repsCompleted: 0, repsHit: 0, allHit: false, pain: 0 })]);
+  assert.equal(aborted.workSetsDone, 0);
+  assert.equal(summarizeRehabSession([work({ repsCompleted: 1, repsHit: 1, allHit: false })]).workSetsDone, 1);
 });
 
 test('simulated rehab sessions through the full pipeline', () => {
