@@ -14,8 +14,8 @@ test('REHAB_DEFAULTS is frozen and holds the book numbers', () => {
   assert.ok(Object.isFrozen(REHAB_DEFAULTS.protocol));
   assert.deepEqual({ ...P }, { reps: 6, work: 10, rest: 5 });
   assert.equal(REHAB_DEFAULTS.workSets * P.reps, 18);
-  assert.equal(REHAB_DEFAULTS.sessions, 7);
-  assert.equal(REHAB_DEFAULTS.spacingDays, 4);
+  assert.equal(REHAB_DEFAULTS.sessions, 10);
+  assert.equal(REHAB_DEFAULTS.spacingDays, 3);
   assert.equal(REHAB_DEFAULTS.setRest, 180);
   assert.equal(REHAB_DEFAULTS.baselinePct, 50);
 });
@@ -24,7 +24,7 @@ test('rehabOptions overrides only Inferred values, clamped', () => {
   const o = rehabOptions({ step: 5, bandPct: 15, sessions: 99, painRaiseMax: 3, painDropMin: 3 });
   assert.equal(o.step, 2.5);
   assert.equal(o.bandPct, 15);
-  assert.equal(o.sessions, 7);
+  assert.equal(o.sessions, 10);
   assert.ok(o.painDropMin > o.painRaiseMax);
 });
 
@@ -35,13 +35,13 @@ test('dates: addDays / daysBetween across month and DST boundaries', () => {
   assert.equal(daysBetween('2027-01-03', '2026-12-30'), -4);
 });
 
-test('rehabSchedule: 7 sessions, 4-day spacing, days 1, 5 … 25 inside 28 days', () => {
+test('rehabSchedule: 10 sessions, 3-day spacing, days 1, 4 … 28 inside 28 days', () => {
   const s = rehabSchedule('2026-12-01');
-  assert.equal(s.length, 7);
-  assert.deepEqual(s.map((x) => x.day), [1, 5, 9, 13, 17, 21, 25]);
-  assert.deepEqual(s.map((x) => x.date), ['2026-12-01', '2026-12-05', '2026-12-09', '2026-12-13', '2026-12-17', '2026-12-21', '2026-12-25']);
-  for (let i = 1; i < s.length; i++) assert.equal(daysBetween(s[i - 1].date, s[i].date), 4);
-  assert.ok(s[6].day <= 28);
+  assert.equal(s.length, 10);
+  assert.deepEqual(s.map((x) => x.day), [1, 4, 7, 10, 13, 16, 19, 22, 25, 28]);
+  assert.deepEqual(s.map((x) => x.date), ['2026-12-01', '2026-12-04', '2026-12-07', '2026-12-10', '2026-12-13', '2026-12-16', '2026-12-19', '2026-12-22', '2026-12-25', '2026-12-28']);
+  for (let i = 1; i < s.length; i++) assert.equal(daysBetween(s[i - 1].date, s[i].date), 3);
+  assert.ok(s[9].day <= 28);
 });
 
 test('rehabPlan: next date, too soon, re-planning after a late session, missed days', () => {
@@ -52,18 +52,18 @@ test('rehabPlan: next date, too soon, re-planning after a late session, missed d
   assert.equal(p0.tooSoon, false);
 
   const p1 = rehabPlan({ startDate: start, done: ['2026-12-01'], today: '2026-12-03' });
-  assert.equal(p1.nextDate, '2026-12-05');
+  assert.equal(p1.nextDate, '2026-12-04');
   assert.equal(p1.restDays, 1);
   assert.equal(p1.tooSoon, true, 'only 1 full rest day');
-  assert.equal(rehabPlan({ startDate: start, done: ['2026-12-01'], today: '2026-12-05' }).tooSoon, false, '3 full rest days');
+  assert.equal(rehabPlan({ startDate: start, done: ['2026-12-01'], today: '2026-12-04' }).tooSoon, false, '2 full rest days');
 
   // Session 2 done a day late: the rest is planned from it.
-  const p2 = rehabPlan({ startDate: start, done: ['2026-12-01', '2026-12-06'], today: '2026-12-07' });
-  assert.deepEqual(p2.sessions.slice(2).map((s) => s.date), ['2026-12-10', '2026-12-14', '2026-12-18', '2026-12-22', '2026-12-26']);
+  const p2 = rehabPlan({ startDate: start, done: ['2026-12-01', '2026-12-05'], today: '2026-12-06' });
+  assert.deepEqual(p2.sessions.slice(2).map((s) => s.date), ['2026-12-08', '2026-12-11', '2026-12-14', '2026-12-17', '2026-12-20', '2026-12-23', '2026-12-26', '2026-12-29']);
 
   // Planned day passed: it is missed and the next session moves to today.
   const p3 = rehabPlan({ startDate: start, done: ['2026-12-01'], today: '2026-12-08' });
-  assert.deepEqual(p3.missed, ['2026-12-05']);
+  assert.deepEqual(p3.missed, ['2026-12-04']);
   assert.equal(p3.nextDate, '2026-12-08');
   assert.equal(p3.restDays, 6);
   assert.equal(p3.tooSoon, false);
@@ -72,9 +72,9 @@ test('rehabPlan: next date, too soon, re-planning after a late session, missed d
   assert.ok(cal.length >= 28);
   const st = (d) => cal.find((c) => c.date === d).state;
   assert.equal(st('2026-12-01'), 'done');
-  assert.equal(st('2026-12-05'), 'missed');
+  assert.equal(st('2026-12-04'), 'missed');
   assert.equal(st('2026-12-08'), 'next');
-  assert.equal(st('2026-12-12'), 'planned');
+  assert.equal(st('2026-12-11'), 'planned');
   assert.equal(st('2026-12-02'), 'rest');
   assert.ok(cal.find((c) => c.date === '2026-12-08').today);
 

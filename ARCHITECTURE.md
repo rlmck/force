@@ -42,7 +42,7 @@ Hash routes, `#name/arg`. `route()` in `app.js` maps `name` to a `mount(view, ar
 
 While `cfRunning()` or `rehabRunning()` is true, the router sends every other hash back to the running screen.
 
-The rehab runner (`#rehab/run`) is a small state machine in module state `run`: `check → target → warmup → preflight → set ⇄ between → cooldown → result`. `run.locked` becomes true when the first timed set starts (that's when the session record is created) and false once it is saved.
+The rehab runner (`#rehab/run`) is a small state machine in module state `run`: `info → preflight → set ⇄ between → result` (`info` is skipped when `rehabInfoHidden` is set; the target is chosen on the block page). `run.locked` becomes true when the first timed set starts (that's when the session record is created) and false once it is saved.
 
 ## The force source
 
@@ -66,7 +66,7 @@ Database `force` v1, one object store `records` (keyPath `id`, index `createdAt`
 | `pulls` | `pulls-` | `pulls: [{ hand, name, peak, start, duration, at, samples }]`, `source`, `settings` |
 | `cf` | `cf-` | `status` (`running → complete / aborted / interrupted`), `meta {name, hand, bodyweight, notes}`, `protocol`, `analysis` (CF options used), `settings`, `tare`, `samples`, `repsCompleted`, `events` |
 | `rehab-block` | `rehab-` | `status` (`active / stopped / complete`), `meta {name, hand, finger, grip, restWeeks, baseline, healthyMax, startDate}`, `start`, `nextTarget`, `drops`, `log: [{ sessionId, index, date, target, repsHit, planned, maxPain, sharp, action, next, reason }]`, `lastDecision`, `previousBlockId`, `events` |
-| `rehab-session` | `rehabs-` | `blockId`, `sessionIndex`, `date`, `status` (`running → complete / aborted / stopped / interrupted`), `target`, `suggested`, `options` (rehab options used), `check`, `warmup`, `cooldown`, `sets: [{ kind, target, protocol, samples, repsCompleted, status, pain, sharp, allHit, allHitAuto, repsHit, repsHitAuto, overshootReps, events }]`, `result` |
+| `rehab-session` | `rehabs-` | `blockId`, `sessionIndex`, `date`, `status` (`running → complete / aborted / stopped / interrupted`), `target`, `suggested`, `options` (rehab options used), `check`, `warmup`, `cooldown` (null since 1.2.0; older records hold the old checklist answers), `sets: [{ kind, target, protocol, samples, repsCompleted, status, pain, sharp, allHit, allHitAuto, repsHit, repsHitAuto, overshootReps, events }]`, `result` |
 
 Things to keep in mind:
 
@@ -78,7 +78,7 @@ Things to keep in mind:
 
 ## Settings (localStorage)
 
-`force.settings` holds `units` (`kg | N`), `pullThreshold`, `endReps`, `correction`, `metric`, `sound`, `vibration`, `simulator`, `setupSeen` and `rehab` (overrides for the Inferred rehab values). Use `settings.analysisOptions()` for CF and `settings.rehabOptions()` for rehab; the latter clamps through `rehabOptions()` in `core.js`. CF and rehab records save the options they were analysed with.
+`force.settings` holds `units` (`kg | N`), `pullThreshold`, `endReps`, `correction`, `metric`, `sound`, `vibration`, `simulator`, `setupSeen`, `rehabInfoHidden` and `rehab` (overrides for the Inferred rehab values). Use `settings.analysisOptions()` for CF and `settings.rehabOptions()` for rehab; the latter clamps through `rehabOptions()` in `core.js`. CF and rehab records save the options they were analysed with.
 
 ## Analysis entry points (`core.js`)
 

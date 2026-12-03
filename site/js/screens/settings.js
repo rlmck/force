@@ -49,6 +49,7 @@ const REHAB_ROWS = [
 function rehabGroup(view) {
   const o = settings.rehabOptions();
   return h('section', { class: 'set-group' }, h('h2', {}, 'Rehab (Inferred values)'),
+    row('Info page before each session', toggle(!settings.get('rehabInfoHidden'), (v) => settings.set('rehabInfoHidden', !v), 'Info page before each session'), 'Safety, warm-up and cool-down on one page. Always under the ⓘ button.'),
     h('p', { class: 'set-sub wide' }, 'These are judgement calls, not numbers from the book. Each session saves the values it used.'),
     REHAB_ROWS.map(([k, label, format, sub]) => row(label, stepper(o[k], { ...REHAB_INFERRED[k], format }, (v) => settings.setRehab(k, v)), sub)),
     h('button', { class: 'link-btn', onclick: () => { settings.set('rehab', {}); view.replaceChildren(); mountSettings(view); toast('Rehab defaults restored'); } },

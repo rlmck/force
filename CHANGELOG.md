@@ -2,7 +2,15 @@
 
 `APP_VERSION` (core.js) and `package.json` follow the release. `VERSION` in `site/sw.js` gets a `-n` suffix that is bumped on every deploy.
 
-## Unreleased (sw `force-1.1.0-2`)
+## 1.2.0 (sw `force-1.2.0-1`)
+
+- Rehab is simpler. A new block needs only the injured hand and a starting target (the rest is under "More details"). No "I understand" step.
+- Rehab sessions: the pre-session check, target step, warm-up checklist and cool-down checklist are replaced by one info page with "Don't show this next time" (also under ⓘ and in Settings → Rehab). Between sets you only rate pain; hits come from the data. The last set goes straight to Save.
+- Rehab target can be raised as well as lowered, right on the block page.
+- Rehab schedule: one session every 3rd day (2 rest days), 10 sessions over 28 days (was every 4th day, 7 sessions).
+- Fixed the hard-coded "of 7" on the Rehab home list.
+
+## Unreleased before 1.2.0 (sw `force-1.1.0-2`)
 
 - Rehab: a working set aborted in its countdown (0 reps) no longer makes the session count toward the block.
 - Rehab: overshoot is judged on the pull window only, both live and in History/CSV, so a spike after the rest cue no longer shows as an overshoot.

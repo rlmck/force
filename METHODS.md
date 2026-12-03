@@ -61,7 +61,7 @@ F is treated as piecewise linear between the real, irregular timestamps. Segment
 
 The Rehab tab runs stage 4 ("progressive rehab") of the five-stage rehab in *The Rock Climber's Training Manual* (Anderson). Page numbers are the book's. Rows marked **Inferred** are judgement calls, not from the book; they can be changed in Settings → Rehab, and each session saves the values it used. Every number is in the frozen `REHAB_DEFAULTS` object in `core.js`.
 
-This is not medical advice or a diagnosis. The app shows the book's safety notes when a block is created and under the info button.
+This is not medical advice or a diagnosis. The app shows the book's safety notes on the info page before each session (which the user can hide) and always under the ⓘ button.
 
 ### Context
 
@@ -72,20 +72,20 @@ This is not medical advice or a diagnosis. The app shows the book's safety notes
 
 | Rule | Value | Source |
 |---|---|---|
-| Sessions | 7 over 28 days, day 1, 5, 9, 13, 17, 21, 25 | p. 182 |
-| Spacing | Every 4th day: 3 full rest days between sessions | p. 182 (normal hangboard rule is 2, p. 126) |
+| Sessions | 10 over 28 days, day 1, 4, 7 … 28 | 4 weeks from p. 182; the count follows from the spacing |
+| Spacing | Every 3rd day: 2 full rest days between sessions | **User's choice** (Dec 2026). The book's A2 example adds a third rest day (p. 182); 2 is the normal hangboard rule (p. 126) |
 | Rest days | No other finger training. Light aerobic exercise is fine | p. 126 |
 
-`rehabSchedule(startDate)` gives the 7 planned dates. `rehabPlan()` re-plans the pending sessions from the last one done. A planned day that has passed is shown as missed and the next session moves to today. Starting before 3 full rest days have passed shows a warning, but is allowed.
+`rehabSchedule(startDate)` gives the 10 planned dates. `rehabPlan()` re-plans the pending sessions from the last one done. A planned day that has passed is shown as missed and the next session moves to today. Starting before 2 full rest days have passed shows a warning, but is allowed.
 
 ### Each session
 
-1. **Pre-session check**: swelling, sharp pain, reduced range of movement, or aches that lasted many hours after the last session (p. 77, 177). Any yes shows the stop message and the session does not start.
-2. **Warm-up checklist** (not timed): warm the finger (light exercise, heat pad or warm water), move it through its pain-free range, increasing the range as it warms, then very light stretching (p. 182). Optional H-tape: tape supports the A2 and A3 pulleys and is appropriate with an existing injury (p. 180).
+1. **Info page** (one screen, with "Don't show this next time"; also under the ⓘ button and toggled in Settings → Rehab). It lists: don't train today with swelling, sharp pain, reduced range of movement, or aches that lasted many hours after the last session (p. 77, 177); the warm-up (warm the finger with light exercise, heat pad or warm water, move it through its pain-free range, very light stretching, p. 182; optional H-tape, p. 180); grip and loading notes; the cool-down; and the safety notes. Nothing is ticked or answered; the user is trusted to read it.
+2. **Target**: set on the block page with a stepper, suggested by the progression below and adjustable up or down.
 3. **Warm-up set**: 1 × 3 reps at **50 %** of today's target (**Inferred**, from the first grip being a warm-up, p. 118), followed by 60 s rest (**Inferred**).
 4. **Working sets**: **3 × 6 reps of 10 s pull / 5 s rest**, 3 min between sets. 10 s on / 5 s off and 6 reps per set are the beginner hangboard routine (p. 118–119); rehab uses more reps than normal training (p. 182); 18 reps sits inside the book's 15–20 range (p. 111). Injured hand only (**Inferred**). Avoid the closed crimp (p. 116) and holds that twist the fingers (p. 116–117).
-5. **After each working set**: pain 0–10, any sharp pain, and "did all reps hit the target?" (auto-filled from the data, editable). Sharp pain during a set ends that set and skips the remaining sets (p. 176).
-6. **Cool-down checklist**: ice the finger (p. 181) and repeat the range-of-movement exercises (p. 182).
+5. **After each working set**: pain 0–10. Whether all reps hit the target comes from the data. The "Sharp pain: stop" button during a set ends that set and skips the remaining sets (p. 176).
+6. **Cool-down** (shown on the result screen, not ticked): ice the finger (p. 181) and repeat the range-of-movement exercises (p. 182).
 
 The rest timer between sets can only be skipped by holding a button. The signal check, re-zero before each set, wake lock and "don't leave while running" guard are the same as the CF test.
 
@@ -105,7 +105,7 @@ The rest timer between sets can only be skipped by holding a button. The signal 
 2. Otherwise **20 % of the uninjured hand's max** pull on the same grip (**Inferred**). The book only says "extremely low load (perhaps just the weight of the limb)" (p. 182) and "start too light rather than too heavy" (p. 115). The max can be measured with the Pull screen ("Measure now") or typed in.
 3. Otherwise the user sets it.
 
-The target can always be lowered before a session, and is never raised above what the user confirms.
+The target can be changed either way before each session. Raising it shows a caution (p. 183). The session saves both the target used and the suggested one.
 
 **Progression after each session** (`nextTarget`, **Inferred**, built on the book's rules):
 
