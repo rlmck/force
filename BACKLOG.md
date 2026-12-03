@@ -5,8 +5,7 @@ Known issues, open questions and checks still to do. Newest at the top of each s
 ## Bugs (from the rehab review, 1 Dec 2026)
 
 1. **Only the first missed day is recorded.** `rehabPlan` pushes a single date to `missed`, so the calendar shows one missed day when several planned days have passed. It's cosmetic, because the plan itself re-anchors correctly.
-2. **Hard-coded "of 7"** on the Rehab home list (`homeView`). Use `opts.sessions`.
-3. **JSON import overwrites by id.** Importing an old export replaces a newer block with the same id and can roll back its log. Options: skip existing ids, keep the record with the later `updatedAt`, or ask.
+2. **JSON import overwrites by id.** Importing an old export replaces a newer block with the same id and can roll back its log. Options: skip existing ids, keep the record with the later `updatedAt`, or ask.
 
 ## Open questions
 

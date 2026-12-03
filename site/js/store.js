@@ -11,6 +11,7 @@ const DEFAULTS = {
   vibration: true,
   simulator: false,
   setupSeen: false,
+  rehabInfoHidden: false, // "Don't show this next time" on the rehab info page
   rehab: {}, // overrides for the Inferred values in REHAB_DEFAULTS
 };
 const KEY = 'force.settings';

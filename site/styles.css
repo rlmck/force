@@ -595,3 +595,16 @@ textarea.field { resize: vertical; min-height: 80px; font: inherit; }
 @media (min-width: 700px) {
   .screen { padding-top: 24px; }
 }
+
+/* Rehab: one-page info and the collapsed extra fields on the new-block form */
+.rehab-info { display: grid; gap: 14px; }
+.info-sec h2 { font: 600 20px/1.1 var(--font-display); margin: 0 0 6px; color: var(--chalk); }
+.info-sec ul { margin: 0; padding-left: 18px; display: grid; gap: 6px; color: #dcd8d1; font-size: 15px; }
+.info-sec .safety ul { margin: 0; }
+.dont-show { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; align-items: center; margin: 18px 0 8px; padding: 12px 14px; border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--line); cursor: pointer; }
+.dont-show input { width: 22px; height: 22px; accent-color: var(--glacier); }
+.dont-show small { grid-column: 2; color: var(--muted); font-size: 13px; }
+.more-details { margin: 4px 0 14px; }
+.more-details > summary { cursor: pointer; padding: 10px 0; color: var(--glacier); font-weight: 600; }
+.more-details[open] > summary { margin-bottom: 6px; }
+.today-card .target-pick { margin: 12px 0; }
