@@ -35,8 +35,29 @@ function safetyBody() {
       h('li', {}, "Stop and get it checked if you notice: swelling, sharp pain, less range of movement, unusual lumps, twinges that come and go, tingling, or aches lasting many hours after a session (p. 77, 177). If several weeks of rest and rehab don't help, see a doctor (p. 181)."),
       h('li', {}, 'A torn finger tendon or ligament should end the climbing season (p. 174).')));
 }
-const showSafety = (buttons) => sheet({ title: 'Before you start', body: safetyBody(), buttons: buttons || [{ label: 'Close', value: true, kind: 'primary' }] });
-const safetyButton = () => h('button', { class: 'info-btn', 'aria-label': 'Safety information', onclick: () => showSafety() }, icon('info', 20));
+/** Everything a session needs to know, on one page: replaces the old safety sheet, pre-session check and checklists. */
+function infoBody() {
+  const sec = (title, ...items) => h('section', { class: 'info-sec' }, h('h2', {}, title), h('ul', {}, items.map((x) => h('li', {}, x))));
+  return h('div', { class: 'safety rehab-info' },
+    sec("Don't train today if you have",
+      'Swelling, sharp pain, or less range of movement than last time.',
+      'Aches that lasted many hours after the last session (p. 77, 177).'),
+    sec('Warm up first',
+      'Warm the finger: light exercise, a heat pad or warm water (p. 182).',
+      'Move it through its pain-free range, increasing the range as it warms, then very light stretching (p. 182).',
+      'Optional: H-tape the injured finger. It supports the A2 and A3 pulleys (p. 180).'),
+    sec('During the session',
+      GRIP_NOTE,
+      'Load slowly, with no jerky or sudden moves (p. 115). A tone sounds if you go well over the target.',
+      'Sharp pain: tap "Sharp pain: stop" and end the session (p. 176).'),
+    sec('Afterwards',
+      'Ice the finger (p. 181) and repeat the range-of-movement exercises (p. 182).',
+      REST_DAYS,
+      LISTEN),
+    h('section', { class: 'info-sec' }, h('h2', {}, 'Safety'), safetyBody()));
+}
+const showSafety = () => sheet({ title: 'Rehab: read before you start', body: infoBody(), buttons: [{ label: 'Close', value: true, kind: 'primary' }] });
+const safetyButton = () => h('button', { class: 'info-btn', 'aria-label': 'Rehab information', onclick: () => showSafety() }, icon('info', 20));
 
 // ---- small helpers -----------------------------------------------------------------------------
 const today = () => localISO();
@@ -56,23 +77,12 @@ const planFor = (block, opts = settings.rehabOptions()) => rehabPlan({ startDate
 const blockTitle = (b) => b.meta.finger || `${HANDS[b.meta.hand]} hand`;
 const ACTION = { raise: 'Raise', repeat: 'Repeat', drop: 'Drop', stop: 'Stop' };
 
-function yesNo(value, onChange) {
-  return segmented([{ label: 'No', value: false }, { label: 'Yes', value: true }], value, onChange, 'yes-no');
-}
 function painPicker(value, onChange) {
   const el = h('div', { class: 'pain-scale', role: 'radiogroup', 'aria-label': 'Pain from 0 to 10' });
   const render = (v) => el.replaceChildren(...Array.from({ length: 11 }, (_, i) =>
     h('button', { type: 'button', role: 'radio', 'aria-checked': String(v === i), class: `p${i}${v === i ? ' on' : ''}`, onclick: () => { render(i); onChange(i); } }, String(i))));
   render(value);
   return el;
-}
-function checklist(items, state) {
-  return h('ul', { class: 'tick-list' }, items.map(([key, label, sub]) => {
-    const input = h('input', { type: 'checkbox' });
-    input.checked = !!state[key];
-    input.addEventListener('change', () => (state[key] = input.checked));
-    return h('li', {}, h('label', {}, input, h('span', { class: 'tick-box' }, icon('check', 16)), h('span', {}, h('b', {}, label), sub ? h('small', {}, sub) : null)));
-  }));
 }
 /** DOM append that skips null/false (the h() helper does this for children; Element.append does not). */
 const put = (el, ...xs) => el.append(...xs.flat().filter((x) => x != null && x !== false));
@@ -152,15 +162,16 @@ function homeView(view) {
       list.replaceChildren(h('div', { class: 'rehab-intro' },
         h('p', {}, 'Start after at least 1, and generally no more than 4, weeks of rest (p. 181), once major swelling has gone and basic range of movement is back (p. 182).'),
         h('p', {}, "The book's A2 pulley example: 2 weeks' complete rest, then 4 weeks of conservative, progressive hangboarding starting at half the normal starting load, with an extra rest day each week (p. 182)."),
-        h('p', { class: 'muted' }, '7 sessions over 28 days, one every 4th day. Each session: a warm-up set, then 3 sets of 6 × 10 s pulls with 5 s rest, on the injured hand only.')));
+        h('p', { class: 'muted' }, '10 sessions over 28 days, one every 3rd day. Each session: a warm-up set, then 3 sets of 6 × 10 s pulls with 5 s rest, on the injured hand only.')));
       return;
     }
+    const opts = settings.rehabOptions();
     list.replaceChildren(...blocks.map((b) => {
       const plan = planFor(b);
       const done = b.log.length;
       const status = b.status === 'complete' ? h('span', { class: 'tag ok' }, 'Complete')
         : b.status === 'stopped' ? h('span', { class: 'tag danger' }, 'Paused')
-          : h('span', { class: 'tag' }, `${done} of 7`);
+          : h('span', { class: 'tag' }, `${done} of ${opts.sessions}`);
       const sub = b.status === 'active' ? `Next: ${fmtDate(plan.nextDate)} (${relDay(plan.nextDate)}), ${forceU(b.nextTarget)}` : b.status === 'complete' ? `Finished at ${forceU(b.log[b.log.length - 1]?.target)}` : 'Get it assessed before continuing';
       return h('a', { class: 'h-item', href: `#rehab/${b.id}` },
         h('div', { class: `h-kind rehab` }, HANDS[b.meta.hand][0]),
@@ -239,18 +250,18 @@ function newBlockView(view) {
     const st = startingTarget({ baseline: num(d.baseline), healthyMax: num(d.healthyMax) }, settings.rehabOptions());
     const t = num(d.target);
     if (d.targetFromPrevious != null) {
-      targetNote.textContent = `Pre-filled with the last completed target of the previous block (${kg(d.targetFromPrevious)}). You can lower it.`;
+      targetNote.textContent = `Pre-filled with the last target of the previous block (${kg(d.targetFromPrevious)}).`;
     } else if (st.target != null) {
       targetNote.textContent = st.basis === 'baseline'
-        ? `${kg(st.target)} = ${st.pct} % of your ${kg(st.from)} baseline (half the normal starting load, p. 182). You can lower it.`
-        : `${kg(st.target)} = ${st.pct} % of your uninjured hand's ${kg(st.from)} max (Inferred: the book only says start at an "extremely low load", p. 182). You can lower it.`;
-      if (t == null || t > st.target || target.dataset.auto === '1') {
+        ? `${kg(st.target)} = ${st.pct} % of your ${kg(st.from)} baseline (half the normal starting load, p. 182).`
+        : `${kg(st.target)} = ${st.pct} % of your uninjured hand's ${kg(st.from)} max (Inferred: the book only says start at an "extremely low load", p. 182).`;
+      if (t == null || target.dataset.auto === '1') {
         d.target = String(st.target);
         target.value = d.target;
         target.dataset.auto = '1';
       }
     } else {
-      targetNote.textContent = 'Enter a baseline or the uninjured hand\'s max to work this out, or set it yourself. The book: start at an "extremely low load (perhaps just the weight of the limb)" (p. 182), and "start too light rather than too heavy" (p. 115).';
+      targetNote.textContent = 'Start very light: "extremely low load (perhaps just the weight of the limb)" (p. 182). Or open More details to work it out from your uninjured hand.';
     }
   }
   target.addEventListener('input', () => (target.dataset.auto = '0'));
@@ -261,15 +272,8 @@ function newBlockView(view) {
     const st = startingTarget({ baseline: num(d.baseline), healthyMax: num(d.healthyMax) }, settings.rehabOptions());
     const cap = d.targetFromPrevious ?? st.target;
     if (!(t > 0)) return toast('Set a starting target in kg.', 3000);
-    if (cap != null && t > cap + 1e-9) return toast(`The starting target can only be lowered (max ${kg(cap)}).`, 3200);
-    if (!d.startDate) return toast('Pick a start date.');
+    if (!d.startDate) d.startDate = today();
     const w = num(d.restWeeks);
-    if (w != null && w < 1) {
-      const go = await sheet({ title: 'Less than a week of rest', body: "The book's stage 1 is at least 1, and generally no more than 4, weeks of rest (p. 181). Start rehab only once major swelling has gone and basic range of movement is back (p. 182).", buttons: [{ label: 'Wait', value: false, kind: 'primary' }, { label: 'Create anyway', value: true }] });
-      if (!go) return;
-    }
-    const ok = await showSafety([{ label: 'Cancel', value: false }, { label: 'I understand', value: true, kind: 'primary' }]);
-    if (!ok) return;
     const block = {
       id: newId('rehab'),
       type: 'rehab-block',
@@ -281,7 +285,7 @@ function newBlockView(view) {
       nextTarget: t,
       drops: 0,
       log: [],
-      events: [{ type: 'safety-acknowledged', at: Date.now() }],
+      events: [],
     };
     await db.put(block);
     draft = null;
@@ -292,18 +296,20 @@ function newBlockView(view) {
     h('header', { class: 'screen-head' },
       h('a', { class: 'back-btn', href: '#rehab', onclick: () => (draft = null) }, '‹ Rehab'),
       h('h1', {}, d.previousId ? 'Another block' : 'New rehab block', safetyButton()),
-      h('p', { class: 'lede' }, '7 sessions over 28 days on the injured hand only.')),
+      h('p', { class: 'lede' }, `${settings.rehabOptions().sessions} sessions over 28 days on the injured hand only.`)),
     h('form', { class: 'form', onsubmit: submit },
-      field('Name', name), datalist,
       h('div', { class: 'form-row' }, h('span', { class: 'form-label' }, 'Injured hand'),
         segmented([{ label: 'Left', value: 'L' }, { label: 'Right', value: 'R' }], d.hand, (v) => { d.hand = v; update(); })),
-      field('Finger and pulley', finger),
-      field('Grip', grip, h('p', { class: 'form-note' }, GRIP_NOTE)),
-      field('Rest completed (weeks)', restWeeks, restWarn),
-      field('Pre-injury baseline, kg', baseline, h('p', { class: 'form-note' }, 'The load you used for a normal 6 × 10 s set on this grip with this hand.')),
-      h('div', { class: 'form-row' }, h('span', { class: 'form-label' }, healthyLabel), h('div', { class: 'field-row' }, healthy, measure), recentPull),
-      field('Start date', startDate),
       field('Starting target, kg', target, targetNote),
+      h('details', { class: 'more-details', open: !!(d.healthyMax || d.baseline || d.restWeeks) },
+        h('summary', {}, 'More details (optional)'),
+        field('Name', name), datalist,
+        field('Finger and pulley', finger),
+        field('Grip', grip, h('p', { class: 'form-note' }, GRIP_NOTE)),
+        field('Rest completed (weeks)', restWeeks, restWarn),
+        field('Pre-injury baseline, kg', baseline, h('p', { class: 'form-note' }, 'The load you used for a normal 6 × 10 s set on this grip with this hand. Fills in the target.')),
+        h('div', { class: 'form-row' }, h('span', { class: 'form-label' }, healthyLabel), h('div', { class: 'field-row' }, healthy, measure), recentPull),
+        field('Start date', startDate)),
       h('button', { class: 'btn primary wide', type: 'submit' }, 'Create block')),
   );
   update();
@@ -351,15 +357,23 @@ function blockView(view, id) {
       main = endOfBlock(block, opts);
     } else {
       const next = plan.sessions[plan.nextIndex];
+      // Today's target: suggested by the progression, adjustable either way right here.
+      let chosen = block.nextTarget;
+      const suggestNote = h('p', { class: 'muted small center' });
+      const syncNote = () => (suggestNote.textContent = Math.abs(chosen - block.nextTarget) < 1e-9 ? `Suggested target. Adjust it up or down if you need to.` : `Suggested ${forceU(block.nextTarget)}. ${chosen > block.nextTarget ? 'Raise with care: going slightly too hard usually costs weeks (p. 183).' : ''}`);
+      syncNote();
       main = h('div', { class: 'today-card' },
         h('div', { class: 'today-top' },
           h('div', {}, h('div', { class: 'stat-label' }, `Session ${plan.nextIndex + 1} of ${opts.sessions}`),
-            h('div', { class: 'today-date' }, plan.nextDate === today() ? 'Today' : fmtDate(plan.nextDate), h('small', {}, plan.nextDate === today() ? '' : ` ${relDay(plan.nextDate)}`))),
-          h('div', { class: 'today-target' }, h('div', { class: 'stat-label' }, 'Target'), h('div', { class: 'today-kg' }, force(block.nextTarget), h('small', {}, ` ${unit()}`)))),
+            h('div', { class: 'today-date' }, plan.nextDate === today() ? 'Today' : fmtDate(plan.nextDate), h('small', {}, plan.nextDate === today() ? '' : ` ${relDay(plan.nextDate)}`)))),
+        h('div', { class: 'target-pick' },
+          h('div', { class: 'stat-label' }, 'Target'),
+          stepper(chosen, { min: opts.minTarget, max: 200, step: 0.5, format: (v) => `${force(v)} ${unit()}` }, (v) => { chosen = Math.round(v * 10) / 10; syncNote(); }),
+          suggestNote),
         plan.missed.length ? h('p', { class: 'form-warn' }, `The planned day (${fmtDate(plan.missed[0])}) has passed. The rest of the block is planned from your next session.`) : null,
         block.lastDecision ? h('p', { class: 'muted small' }, `Last session: ${ACTION[block.lastDecision.action]}. ${block.lastDecision.reason}`) : null,
-        h('button', { class: 'btn primary wide start-btn', onclick: () => startSession(block) }, plan.tooSoon ? 'Start session (early)' : 'Start session'),
-        next && plan.restDays != null ? h('p', { class: 'muted small center' }, `${plan.restDays} full rest day${plan.restDays === 1 ? '' : 's'} since the last session. Rehab uses 3 (p. 182).`) : null);
+        h('button', { class: 'btn primary wide start-btn', onclick: () => startSession(block, chosen) }, plan.tooSoon ? 'Start session (early)' : 'Start session'),
+        next && plan.restDays != null ? h('p', { class: 'muted small center' }, `${plan.restDays} full rest day${plan.restDays === 1 ? '' : 's'} since the last session. The plan uses ${opts.spacingDays - 1}.`) : null);
     }
 
     const logTable = block.log.length
@@ -469,12 +483,12 @@ function barChart(values, { max = 10 } = {}) {
 // =================================================================================================
 // Starting a session
 // =================================================================================================
-async function startSession(block) {
+async function startSession(block, target = block.nextTarget) {
   const opts = settings.rehabOptions();
   const plan = planFor(block, opts);
   if (plan.tooSoon) {
     const body = block.log.length
-      ? `Only ${plan.restDays} full rest day${plan.restDays === 1 ? '' : 's'} since the last session. Rehab uses 3 full rest days between sessions (p. 182), one more than normal hangboarding (p. 126). The next session is planned for ${fmtDate(plan.earliest)}.`
+      ? `Only ${plan.restDays} full rest day${plan.restDays === 1 ? '' : 's'} since the last session. The plan uses ${opts.spacingDays - 1} full rest days between sessions. The next session is planned for ${fmtDate(plan.earliest)}.`
       : `This block starts on ${fmtDate(block.meta.startDate)}.`;
     const go = await sheet({ title: 'Too soon', body, buttons: [{ label: 'Wait', value: false, kind: 'primary' }, { label: 'Start anyway', value: true }] });
     if (!go) return;
@@ -484,15 +498,13 @@ async function startSession(block) {
     block,
     opts,
     early: plan.tooSoon,
-    stage: 'check',
+    stage: settings.get('rehabInfoHidden') ? 'preflight' : 'info',
     locked: false,
     index: block.log.length,
     suggested: block.nextTarget,
-    target: block.nextTarget,
+    target,
     grip: block.meta.grip,
-    check: { swelling: null, sharp: null, rom: null, aches: null },
-    warm: {},
-    cool: {},
+    check: null, // the old yes/no pre-session check; now covered by the info page
     notes: '',
     record: null,
     setIdx: 0,
@@ -500,6 +512,7 @@ async function startSession(block) {
     live: null,
     restEnd: null,
     ending: false,
+    preSharp: undefined,
   };
   location.hash = '#rehab/run';
 }
@@ -530,8 +543,8 @@ function lockAndCreate() {
     suggested: run.suggested,
     options: run.opts,
     source: source.mode,
-    check: { ...run.check },
-    warmup: { ...run.warm },
+    check: run.check ? { ...run.check } : null,
+    warmup: null,
     sets: [],
     cooldown: {},
     notes: '',
@@ -554,7 +567,7 @@ function mountRunner(view) {
     view.replaceChildren();
     delete view.dataset.phase;
     if (!run) return;
-    const fn = { check: checkView, target: targetView, warmup: warmupView, preflight: preflightView, set: setView, between: betweenView, cooldown: cooldownView, result: resultView }[run.stage];
+    const fn = { info: infoView, preflight: preflightView, set: setView, between: betweenView, result: resultView }[run.stage];
     cleanup = fn(view, (stage) => { run.stage = stage; go(); }) || null;
   };
   go();
@@ -568,66 +581,15 @@ const stepHead = (title, lede, back) => h('header', { class: 'screen-head' },
   lede ? h('p', { class: 'lede' }, lede) : null);
 const cancelLink = () => h('button', { class: 'back-btn', onclick: () => { const id = run.blockId; endRun(); location.hash = `#rehab/${id}`; } }, '‹ Cancel');
 
-// 1. Pre-session check
-function checkView(view, go) {
-  const c = run.check;
-  const Q = [
-    ['swelling', 'Any swelling?'],
-    ['sharp', 'Any sharp pain?'],
-    ['rom', 'Reduced range of movement?'],
-    ['aches', 'Aches that lasted many hours after the last session?'],
-  ];
-  const btn = h('button', { class: 'btn primary wide', onclick: async () => {
-    if (Object.values(c).some((v) => v === true)) {
-      const b = run.block;
-      b.events.push({ type: 'check-failed', at: Date.now(), answers: { ...c } });
-      await db.put(b);
-      await sheet({ title: "Don't start today", body: h('div', {}, h('p', {}, h('b', {}, STOP_MSG)), h('p', {}, WARNING_SIGNS)), buttons: [{ label: 'Back to the block', value: true, kind: 'primary' }] });
-      const id = run.blockId;
-      endRun();
-      location.hash = `#rehab/${id}`;
-      return;
-    }
-    go('target');
-  } }, 'Continue');
-  const sync = () => (btn.disabled = Object.values(c).some((v) => v == null));
-  put(view, 
-    stepHead('Pre-session check', 'Answer honestly. Any yes means no session today (p. 77, 177).', cancelLink()),
-    h('div', { class: 'q-list' }, Q.map(([k, q]) => h('div', { class: 'q-row' }, h('span', {}, q), yesNo(c[k], (v) => { c[k] = v; sync(); })))),
-    h('div', { class: 'sticky-cta' }, btn),
-  );
-  sync();
-}
-
-// 2. Target and grip
-function targetView(view, go) {
-  const o = run.opts;
-  const b = run.block;
-  const gripIn = h('input', { class: 'field', type: 'text', value: run.grip });
-  gripIn.addEventListener('input', () => (run.grip = gripIn.value));
-  put(view, 
-    stepHead("Today's target", `${HANDS[b.meta.hand]} hand only. Suggested ${forceU(run.suggested)}: you can lower it, never raise it.`, h('button', { class: 'back-btn', onclick: () => go('check') }, '‹ Check')),
-    h('div', { class: 'target-pick' },
-      stepper(run.target, { min: o.minTarget, max: run.suggested, step: 0.5, format: (v) => `${force(v)} ${unit()}` }, (v) => (run.target = Math.round(v * 10) / 10)),
-      h('p', { class: 'muted small' }, `Band ± ${o.bandPct} % · warm-up set at ${o.warmupPct} % · tone above +${o.overshootPct} %`)),
-    b.lastDecision ? h('p', { class: 'form-note' }, `Last session: ${ACTION[b.lastDecision.action]}. ${b.lastDecision.reason}`) : null,
-    field('Grip', gripIn, h('p', { class: 'form-note' }, GRIP_NOTE)),
-    h('ul', { class: 'checklist' }, h('li', {}, LISTEN), h('li', {}, 'Load slowly, with no jerky or sudden moves (p. 115).')),
-    h('div', { class: 'sticky-cta' }, h('button', { class: 'btn primary wide', onclick: () => go('warmup') }, 'Continue')),
-  );
-}
-
-// 3. Warm-up checklist (not timed)
-function warmupView(view, go) {
-  put(view, 
-    stepHead('Warm up the finger', 'Not timed by the app. Tick each as you go.', h('button', { class: 'back-btn', onclick: () => go('target') }, '‹ Target')),
-    checklist([
-      ['warm', 'Warm the finger first', 'Light exercise, a heat pad or warm water (p. 182).'],
-      ['range', 'Move it through its pain-free range', 'Increase the range as it warms (p. 182).'],
-      ['stretch', 'Very light stretching', '(p. 182)'],
-      ['tape', 'Optional: H-tape the injured finger', 'Tape supports the A2 and A3 pulleys, and taping is appropriate with an existing injury (p. 180).'],
-    ], run.warm),
-    h('div', { class: 'sticky-cta' }, h('button', { class: 'btn primary wide', onclick: () => go('preflight') }, 'Warm-up done')),
+// 1. Everything to know, on one page (can be hidden for next time)
+function infoView(view, go) {
+  const hide = h('input', { type: 'checkbox' });
+  hide.checked = !!settings.get('rehabInfoHidden');
+  put(view,
+    stepHead('Before you start', `${HANDS[run.block.meta.hand]} hand · target ${forceU(run.target)} · 1 warm-up set, then ${run.opts.workSets} × ${run.opts.protocol.reps} × ${run.opts.protocol.work} s.`, cancelLink()),
+    infoBody(),
+    h('label', { class: 'dont-show' }, hide, h('span', {}, "Don't show this next time"), h('small', {}, 'It stays under the ⓘ button on the Rehab screens.')),
+    h('div', { class: 'sticky-cta' }, h('button', { class: 'btn primary wide', onclick: () => { settings.set('rehabInfoHidden', hide.checked); go('preflight'); } }, 'Continue')),
   );
 }
 
@@ -646,7 +608,7 @@ function preflightView(view, go) {
   const openedAt = now();
   source.simQuiet(true);
   put(view, 
-    stepHead('Signal check', `Start unlocks after ${STEADY_NEEDED} s of steady readings.`, h('button', { class: 'back-btn', onclick: () => go('warmup') }, '‹ Warm-up')),
+    stepHead('Signal check', `Start unlocks after ${STEADY_NEEDED} s of steady readings.`, settings.get('rehabInfoHidden') ? cancelLink() : h('button', { class: 'back-btn', onclick: () => go('info') }, '‹ Info')),
     h('div', { class: 'signal-card' }, h('div', { class: 'ring-wrap' }, ring, ringNum), h('div', { class: 'kvs' }, rate, gap, reading)),
     status,
     connectBtn,
@@ -911,12 +873,13 @@ function betweenView(view, go) {
   const timerEl = h('div', { class: 'rest-clock' });
   const skip = holdButton('Hold to skip rest', 1200, () => { run.restEnd = now(); });
   const endLink = h('button', { class: 'link-btn', onclick: async () => {
-    if (!(await confirmSheet('End the session here?', 'The remaining sets are skipped. The session still counts if you finished a working set, and the target stays the same next time.', 'End session'))) return;
+    if (!(await confirmSheet('End the session here?', 'The remaining sets are skipped. The session counts if you did at least one rep of a working set, and the target stays the same next time unless pain was high.', 'End session'))) return;
     run.record.endedEarly = true;
     run.ending = 'ended';
     go('between');
   } }, 'End the session here');
   const sig = h('p', { class: 'muted small center' });
+  let saving = false;
 
   const refresh = () => {
     const pain = set.pain;
@@ -928,8 +891,8 @@ function betweenView(view, go) {
     const painOk = !needPain() || pain != null;
     const restLeft = run.restEnd == null ? 0 : run.restEnd - now();
     if (run.ending) {
-      nextBtn.textContent = 'Continue to cool-down';
-      nextBtn.disabled = !painOk;
+      nextBtn.textContent = saving ? 'Saving…' : 'Save session';
+      nextBtn.disabled = saving || !painOk;
     } else {
       nextBtn.textContent = `Start ${nextPlan.kind === 'warmup' ? 'warm-up set' : nextPlan.label.replace(' of ', '/')}`;
       nextBtn.disabled = !painOk || restLeft > 0 || source.mode === 'none';
@@ -942,16 +905,7 @@ function betweenView(view, go) {
 
   const painBlock = needPain() ? h('div', { class: 'form' },
     h('div', { class: 'form-row' }, h('span', { class: 'form-label' }, 'Pain during this set (0 = none, 10 = worst)'), painPicker(set.pain, (v) => { set.pain = v; persist(); refresh(); })),
-    h('div', { class: 'q-row' }, h('span', {}, 'Any sharp pain?'), yesNo(set.sharp, (v) => {
-      set.sharp = v;
-      if (v) run.ending = 'sharp';
-      else if (run.ending === 'sharp') run.ending = run.setIdx >= run.plan.length - 1 ? 'done' : run.record.aborted ? 'aborted' : false;
-      if (!run.ending && run.restEnd == null) run.restEnd = now() + (set.kind === 'warmup' ? o.warmupRest : o.setRest);
-      persist();
-      go('between');
-    })),
-    set.kind === 'work' ? h('div', { class: 'q-row' }, h('span', {}, 'Did all reps hit the target?', h('small', {}, ` Auto: ${set.allHitAuto ? 'yes' : 'no'} (${set.repsHitAuto}/${set.protocol.reps} in band)`)),
-      yesNo(set.allHit, (v) => { set.allHit = v; set.repsHit = v ? set.repsCompleted : Math.min(set.repsHitAuto, set.repsCompleted - 1); persist(); })) : null) : null;
+  ) : null;
 
   put(view, 
     h('header', { class: 'screen-head' },
@@ -967,9 +921,16 @@ function betweenView(view, go) {
     h('div', { class: 'sticky-cta' }, nextBtn, endLink),
   );
   nextBtn.addEventListener('click', () => {
-    if (run.ending) return go('cooldown');
+    if (run.ending) {
+      if (saving) return;
+      saving = true;
+      refresh();
+      saveSession().then(() => go('result'));
+      return;
+    }
     run.setIdx++;
     run.restEnd = null;
+    run.preSharp = undefined;
     startSet();
     go('set');
   });
@@ -986,22 +947,7 @@ function betweenView(view, go) {
   return () => clearInterval(timer);
 }
 
-// 7. Cool-down and save
-function cooldownView(view, go) {
-  const notes = h('textarea', { class: 'field', rows: 3, placeholder: 'Optional: how it felt, anything unusual' });
-  notes.value = run.notes;
-  notes.addEventListener('input', () => (run.notes = notes.value));
-  put(view, 
-    h('header', { class: 'screen-head' }, h('p', { class: 'step-kicker' }, `Session ${run.index + 1} · ${blockTitle(run.block)}`), h('h1', {}, 'Cool down'), h('p', { class: 'lede' }, 'Not timed by the app.')),
-    checklist([
-      ['ice', 'Ice the finger', '(p. 181)'],
-      ['range', 'Repeat the range-of-movement exercises', '(p. 182)'],
-    ], run.cool),
-    field('Notes', notes),
-    h('div', { class: 'sticky-cta' }, h('button', { class: 'btn primary wide', onclick: async (e) => { e.target.disabled = true; await saveSession(); go('result'); } }, 'Save session')),
-  );
-}
-
+// 7. Save
 async function saveSession() {
   const o = run.opts;
   const rec = run.record;
@@ -1010,7 +956,7 @@ async function saveSession() {
   const painIssue = sum.sharp || (sum.maxPain != null && sum.maxPain >= o.painDropMin);
   const counts = sum.workSetsDone > 0 || painIssue;
   rec.status = sum.sharp ? 'stopped' : rec.aborted || rec.endedEarly ? 'aborted' : 'complete';
-  rec.cooldown = { ...run.cool };
+  rec.cooldown = null;
   rec.notes = run.notes.trim();
   rec.endedAt = Date.now();
   let decision = null;
@@ -1058,6 +1004,7 @@ function resultView(view) {
       h('div', { class: 'stat' }, h('div', { class: 'stat-label' }, 'Max pain'), h('div', { class: 'stat-value' }, res.maxPain != null ? `${res.maxPain}/10` : '—'))),
     block.status === 'complete' ? h('p', { class: 'ok-note' }, 'That was the last session of the block. See the summary on the block page.')
       : block.status === 'active' && plan.nextDate ? h('p', { class: 'lede' }, `Next session: ${fmtDate(plan.nextDate)} (${relDay(plan.nextDate)}). ${REST_DAYS}`) : null,
+    h('p', { class: 'muted small' }, 'Cool down: ice the finger (p. 181) and repeat the range-of-movement exercises (p. 182).'),
     h('p', { class: 'muted small' }, LISTEN),
     h('div', { class: 'sticky-cta' },
       h('button', { class: 'btn primary wide', onclick: leave }, 'Done'),
@@ -1116,9 +1063,9 @@ export function mountRehabSession(view, id) {
       block ? h('a', { class: 'link-btn', href: `#rehab/${block.id}` }, `Open the block (${blockTitle(block)})`) : null,
       ...setBlocks,
       h('details', { class: 'rep-table-wrap' }, h('summary', {}, 'Checks and notes'),
-        h('p', {}, `Pre-session check: swelling ${yes(r.check?.swelling)}, sharp pain ${yes(r.check?.sharp)}, reduced range ${yes(r.check?.rom)}, lasting aches ${yes(r.check?.aches)}.`),
-        h('p', { class: 'muted small' }, `Warm-up: ${ticks(r.warmup, [['warm', 'warm'], ['range', 'range'], ['stretch', 'stretch'], ['tape', 'H-tape']])}`),
-        h('p', { class: 'muted small' }, `Cool-down: ${ticks(r.cooldown, [['ice', 'ice'], ['range', 'range of movement']])}`),
+        r.check ? h('p', {}, `Pre-session check: swelling ${yes(r.check.swelling)}, sharp pain ${yes(r.check.sharp)}, reduced range ${yes(r.check.rom)}, lasting aches ${yes(r.check.aches)}.`) : null,
+        r.warmup && Object.keys(r.warmup).length ? h('p', { class: 'muted small' }, `Warm-up: ${ticks(r.warmup, [['warm', 'warm'], ['range', 'range'], ['stretch', 'stretch'], ['tape', 'H-tape']])}`) : null,
+        r.cooldown && Object.keys(r.cooldown).length ? h('p', { class: 'muted small' }, `Cool-down: ${ticks(r.cooldown, [['ice', 'ice'], ['range', 'range of movement']])}`) : null,
         r.notes ? h('p', {}, r.notes) : null,
         h('p', { class: 'muted small' }, `Band ± ${o.bandPct ?? '—'} %, overshoot +${o.overshootPct ?? '—'} %, hit ≥ ${o.hitPct ?? '—'} % in band.`)),
       h('div', { class: 'export-bar' },

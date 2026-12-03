@@ -1,7 +1,7 @@
 // Force — pure analysis functions. No DOM, no browser APIs: everything here runs in Node tests too.
 // Times are in seconds, forces in kg. Sample arrays are [[t, f], ...] sorted by t.
 
-export const APP_VERSION = '1.1.0';
+export const APP_VERSION = '1.2.0';
 export const KG_TO_N = 9.80665;
 
 // ---------------------------------------------------------------------------------------------
@@ -517,8 +517,8 @@ export function cfDefinition({ endReps, correction, metric }) {
 // ---------------------------------------------------------------------------------------------
 export const REHAB_DEFAULTS = Object.freeze({
   // Schedule
-  sessions: 7, // 7 sessions over 28 days
-  spacingDays: 4, // one session every 4th day = 3 full rest days (p. 182; normal hangboard rule is 2, p. 126)
+  sessions: 10, // 10 sessions over 28 days (day 1, 4 … 28)
+  spacingDays: 3, // one session every 3rd day = 2 full rest days (user's choice; the book's A2 example adds a 3rd rest day, p. 182; normal hangboard rule is 2, p. 126)
   blockDays: 28, // 4 weeks of progressive hangboarding (p. 182)
   minRestWeeks: 1, // at least 1, generally no more than 4 weeks of rest first (p. 181)
   // Session structure
@@ -581,7 +581,7 @@ export function localISO(d = new Date()) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-/** The planned block: 7 sessions, one every 4th day from the start date (day 1, 5, 9 … 25). */
+/** The planned block: 10 sessions, one every 3rd day from the start date (day 1, 4, 7 … 28). */
 export function rehabSchedule(startDate, opts = {}) {
   const o = rehabOptions(opts);
   return Array.from({ length: o.sessions }, (_, i) => ({ index: i, day: i * o.spacingDays + 1, date: addDays(startDate, i * o.spacingDays) }));
@@ -617,7 +617,7 @@ export function rehabPlan({ startDate, done = [], today }, opts = {}) {
     nextDate: complete ? null : sessions[done.length].date,
     earliest,
     restDays,
-    tooSoon: !complete && today < earliest, // fewer than 3 full rest days (or before the start date)
+    tooSoon: !complete && today < earliest, // fewer than spacingDays − 1 full rest days (or before the start date)
   };
 }
 
@@ -726,8 +726,8 @@ export function analyzeRehabSet(samples, { target, protocol = REHAB_DEFAULTS.pro
     const r = analyzeRep(sorted, i, { protocol, pairGap, activeMin, restLimit });
     const w = repWindow(i, protocol);
     r.timeInBand = timeInBand(sorted, w.start, w.end, band.lo, band.hi);
-    const win = samplesIn(sorted, w.start - LEAD, w.end + LAG);
-    r.overshoot = win.some(([, f]) => f > band.over);
+    // Same window as the live tone: the pull phase only, so a spike after the rest cue is not an overshoot.
+    r.overshoot = samplesIn(sorted, w.start, w.end).some(([, f]) => f > band.over);
     if (r.overshoot) r.flags.push('overshoot');
     r.hit = !r.flags.includes('no-pull') && r.timeInBand >= o.hitPct / 100;
     if (!r.hit && !r.flags.includes('no-pull')) {
@@ -757,6 +757,7 @@ export function analyzeRehabSet(samples, { target, protocol = REHAB_DEFAULTS.pro
 /**
  * Session totals for the progression rule. sets: [{kind: 'warmup'|'work', repsCompleted, allHit, pain, sharp}]
  * `allHit` per set is the user's (auto-filled, editable) answer.
+ * `workSetsDone` counts working sets with at least one rep done (a set aborted in its countdown is not done).
  */
 export function summarizeRehabSession(sets, opts = {}) {
   const o = rehabOptions(opts);
@@ -766,7 +767,7 @@ export function summarizeRehabSession(sets, opts = {}) {
   const repsHit = work.reduce((n, s) => n + (Number.isFinite(s.repsHit) ? s.repsHit : s.allHit ? s.repsCompleted || 0 : 0), 0);
   const pains = sets.map((s) => s.pain).filter((p) => Number.isFinite(p));
   const allHit = work.length === o.workSets && work.every((s) => s.allHit === true && s.repsCompleted >= o.protocol.reps);
-  return { planned, completed, repsHit, allHit, maxPain: pains.length ? Math.max(...pains) : null, sharp: sets.some((s) => s.sharp), workSetsDone: work.length };
+  return { planned, completed, repsHit, allHit, maxPain: pains.length ? Math.max(...pains) : null, sharp: sets.some((s) => s.sharp), workSetsDone: work.filter((s) => s.repsCompleted > 0).length };
 }
 
 // ---------------------------------------------------------------------------------------------

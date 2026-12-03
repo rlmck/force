@@ -1,0 +1,91 @@
+# Architecture
+
+Force is a static site in `site/`, served as plain ES modules with no build step. The analysis code (`core.js`) is pure and runs the same way in the browser and in Node tests. Everything else is browser glue.
+
+```
+WH-C06 adverts ──► source.js (ForceSource) ──'sample' event──► screens (pull / cf / rehab)
+   or sim.js  ─┘     parse, tare, timestamps                         │  record raw [t, kg] samples
+                                                                     ▼
+                                                    store.js (IndexedDB 'force' / 'records')
+                                                                     │
+                                       core.js analyses re-run on view and export (history.js, CSV, JSON)
+```
+
+## Files
+
+| Path | Role |
+|---|---|
+| `site/index.html` | Shell: `#topbar`, `#main`, `#tabbar`. Loads `js/app.js` |
+| `site/js/app.js` | Boot, hash router, tab bar, scale chip, `connectScale()`, screen wake lock, crash recovery on load |
+| `site/js/core.js` | **Pure maths.** WH-C06 parser, sample statistics, pull detector, CF analysis, rehab schedule, targets and set analysis, CSV. No DOM |
+| `site/js/source.js` | `source` singleton (`ForceSource`, an `EventTarget`). Web Bluetooth scanning, simulator, software tare, packet log, signal state |
+| `site/js/sim.js` | Seeded fake climber (`SimModel`) and irregular packet stream (`SimStream`). Used by `source.js` and the Node tools |
+| `site/js/store.js` | `settings` (localStorage key `force.settings`) and `db` (IndexedDB) |
+| `site/js/ui.js` | `h()` DOM helper, icons, sheets and toasts, hold buttons, steppers, `Gauge`, canvas charts, `shareFile` |
+| `site/js/audio.js` | Web Audio cues. `scheduleCF(t0, protocol)` schedules pull/rest beeps for any protocol; `beep('warn')` is the overshoot tone |
+| `site/js/screens/*.js` | One module per tab: `pull`, `cf`, `rehab`, `history`, `settings` (Settings also has Debug and Setup) |
+| `site/sw.js` | Service worker. Network first (2.5 s timeout), cache fallback. `SHELL` list and `VERSION` |
+| `tools/` | `serve.mjs` (local server), `sim-cf.mjs` and `sim-rehab.mjs` (headless runs, also used in tests and CI), `make-icons.mjs` |
+| `test/` | `node:test` suites for `core.js` and the simulator |
+
+## Routing
+
+Hash routes, `#name/arg`. `route()` in `app.js` maps `name` to a `mount(view, arg)` function. A mount builds into a fresh `<section>` and may return a cleanup function, which runs before the next route.
+
+| Hash | Screen |
+|---|---|
+| `#pull` (default) | Pull max test |
+| `#cf` | CF test setup, run and result |
+| `#rehab`, `#rehab/new`, `#rehab/<blockId>`, `#rehab/run` | Rehab home, new block form, block page, session runner |
+| `#history`, `#result/<id>`, `#session/<id>`, `#rehab-session/<id>` | History list and detail views |
+| `#settings`, `#debug`, `#setup` | Settings, packet debug view, browser check |
+
+While `cfRunning()` or `rehabRunning()` is true, the router sends every other hash back to the running screen.
+
+The rehab runner (`#rehab/run`) is a small state machine in module state `run`: `info → preflight → set ⇄ between → result` (`info` is skipped when `rehabInfoHidden` is set; the target is chosen on the block page). `run.locked` becomes true when the first timed set starts (that's when the session record is created) and false once it is saved.
+
+## The force source
+
+`source` (from `source.js`) is the only way screens get data.
+
+- `source.mode`: `none | ble | sim`. `source.status`: `idle | picking | scanning | error`.
+- Events: `sample` (`detail = { t, raw, f, hex, parsed, dup }`, `f` is tared kg), `status`, `tare`.
+- `source.value`: latest tared kg. `source.zero()`: software tare from the last ~0.6 s.
+- `source.signal()`: `none | waiting | live | stale (> 1 s) | lost (> 3 s)`. `source.stats(windowS)`: rate, jitter, gaps, steady seconds.
+- Simulator hooks: `simStartCF(t0)`, `simStartSet(t0, protocol, target)`, `simStopCF()`, `simQuiet(on)`.
+- `now()` is `performance.now() / 1000`. All test timelines use it.
+
+Timed screens (CF test, rehab sets) set `t0 = now() + countdown`, listen to `sample`, and store `[t − t0, kg]`, rounded to ms and 0.01 kg. Phase and rep come from `phaseAt(el, protocol)` and `repWindow(i, protocol)` in `core.js`.
+
+## Records (IndexedDB)
+
+Database `force` v1, one object store `records` (keyPath `id`, index `createdAt`). `db.put` adds `appVersion` and `updatedAt`. IDs come from `newId(prefix)`.
+
+| `type` | ID prefix | Main fields |
+|---|---|---|
+| `pulls` | `pulls-` | `pulls: [{ hand, name, peak, start, duration, at, samples }]`, `source`, `settings` |
+| `cf` | `cf-` | `status` (`running → complete / aborted / interrupted`), `meta {name, hand, bodyweight, notes}`, `protocol`, `analysis` (CF options used), `settings`, `tare`, `samples`, `repsCompleted`, `events` |
+| `rehab-block` | `rehab-` | `status` (`active / stopped / complete`), `meta {name, hand, finger, grip, restWeeks, baseline, healthyMax, startDate}`, `start`, `nextTarget`, `drops`, `log: [{ sessionId, index, date, target, repsHit, planned, maxPain, sharp, action, next, reason }]`, `lastDecision`, `previousBlockId`, `events` |
+| `rehab-session` | `rehabs-` | `blockId`, `sessionIndex`, `date`, `status` (`running → complete / aborted / stopped / interrupted`), `target`, `suggested`, `options` (rehab options used), `check`, `warmup`, `cooldown` (null since 1.2.0; older records hold the old checklist answers), `sets: [{ kind, target, protocol, samples, repsCompleted, status, pain, sharp, allHit, allHitAuto, repsHit, repsHitAuto, overshootReps, events }]`, `result` |
+
+Things to keep in mind:
+
+- The block's `log` is the source of truth for progression and the schedule. Session records hold the raw data. Deleting a session leaves its log line.
+- Only sessions that "count" get a log line (see METHODS.md → Rehab). Others are saved and listed on the block page.
+- Records saved with `status: 'running'` are turned into `interrupted` on the next load (`recoverInterrupted` in `cf.js`, `recoverRehab` in `rehab.js`).
+- JSON import `put`s records by `id`, so importing overwrites a record with the same id.
+- No schema migrations exist yet. If a shape changes, read old records defensively (`?.`, `??`) or bump the DB version with an upgrade step.
+
+## Settings (localStorage)
+
+`force.settings` holds `units` (`kg | N`), `pullThreshold`, `endReps`, `correction`, `metric`, `sound`, `vibration`, `simulator`, `setupSeen`, `rehabInfoHidden` and `rehab` (overrides for the Inferred rehab values). Use `settings.analysisOptions()` for CF and `settings.rehabOptions()` for rehab; the latter clamps through `rehabOptions()` in `core.js`. CF and rehab records save the options they were analysed with.
+
+## Analysis entry points (`core.js`)
+
+- Scale: `parseWHC06(bytes)`, `encodeWHC06(kg)` (for the simulator and tests).
+- Signal: `rateStats`, `steadyFor`, `typicalInterval`, `coverage`, `maxGapIn`.
+- Integration on irregular samples: `trapz`, `integrateAbove`, `valueAt`, `timeInBand` (all exact for piecewise-linear F).
+- Pull: `createPullDetector`, `asymmetry`.
+- CF: `CF_PROTOCOL`, `CF_DEFAULTS`, `repWindow`, `phaseAt`, `analyzeRep`, `analyzeCF`, `cfDefinition`.
+- Rehab: `REHAB_DEFAULTS`, `REHAB_INFERRED`, `rehabOptions`, `rehabSchedule`, `rehabPlan`, `rehabCalendar`, `startingTarget`, `nextTarget`, `rehabBand`, `analyzeRehabSet`, `summarizeRehabSession`, date helpers `localISO`, `addDays`, `daysBetween` (calendar days as `YYYY-MM-DD`, DST-safe).
+- Export: `CSV_HEADER`, `recordsToCSV(records, analyze)`.

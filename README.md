@@ -6,11 +6,11 @@ Finger-strength testing for climbers using a **Weiheng WH-C06** Bluetooth crane 
 
 - **Pull**: quick max test. Shows live force on a gauge with the peak held. Logs each pull for Left, Right or Both with a name, and shows the asymmetry between hands.
 - **CF test**: the 4-minute all-out critical force test (24 × 7 s pull / 3 s rest). Gives CF, W′ and a data-quality rating.
-- **Rehab**: a 4-week, progressive, force-guided finger pulley rehab block on the injured hand (stage 4 of the five-stage rehab in *The Rock Climber's Training Manual*). 7 sessions, one every 4th day. Each session has a pre-session check, warm-up and cool-down checklists, a timed warm-up set and 3 × 6 × 10 s working sets with a target band on the gauge, an overshoot tone, pain ratings, and an automatic raise / repeat / drop / stop for the next target. Not medical advice: see the safety notes in the app.
+- **Rehab**: a 4-week, progressive, force-guided finger pulley rehab block on the injured hand (stage 4 of the five-stage rehab in *The Rock Climber's Training Manual*). 10 sessions, one every 3rd day. Each session starts with one info page (safety, warm-up and cool-down, which you can hide), then a timed warm-up set and 3 × 6 × 10 s working sets with a target band on the gauge, an overshoot tone, pain ratings, and an automatic raise / repeat / drop / stop for the next target. Not medical advice: see the safety notes in the app.
 - **History**: everything is stored on the phone (IndexedDB), including raw timestamped samples. Rehab sessions are listed here too. Export as JSON or CSV through the share sheet, and import JSON.
 - **Settings**: units, thresholds, CF definition, sounds and vibration, a **simulator**, and a **Debug** view with raw adverts, packet rate and jitter.
 
-See [PROTOCOL.md](PROTOCOL.md) for how the scale's Bluetooth adverts are decoded, and [METHODS.md](METHODS.md) for the CF, W′, data-quality and rehab rules and references.
+See [PROTOCOL.md](PROTOCOL.md) for how the scale's Bluetooth adverts are decoded, and [METHODS.md](METHODS.md) for the CF, W′, data-quality and rehab rules and references. Developer docs: [ARCHITECTURE.md](ARCHITECTURE.md), [BACKLOG.md](BACKLOG.md), [CHANGELOG.md](CHANGELOG.md), and [CLAUDE.md](CLAUDE.md) for working with Claude Code.
 
 ## Turn on scanning in Chrome (Android)
 
