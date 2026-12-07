@@ -27,4 +27,7 @@ From README → "First session with the real scale" and PROTOCOL.md:
 
 ## Ideas
 
+- Warm-up history: save warm-ups and use the last rough max to set targets from pull 1.
+- Check the warm-up's rough max (last pull ÷ 0.9) against a real Pull max on the scale.
+
 - Automated UI smoke test (e.g. Playwright with the simulator) for the rehab runner state machine, which currently has no tests.

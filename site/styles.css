@@ -105,7 +105,7 @@ main {
 .tabbar {
   position: fixed; inset: auto 0 0 0; z-index: 20;
   height: var(--bottom); padding-bottom: env(safe-area-inset-bottom);
-  display: grid; grid-template-columns: repeat(5, 1fr);
+  display: grid; grid-template-columns: repeat(6, 1fr);
   background: rgba(18, 19, 21, 0.94);
   backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
   border-top: 1px solid var(--line);
@@ -113,7 +113,7 @@ main {
 .tab {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
   text-decoration: none; color: var(--muted); font-size: 12px; font-weight: 500;
-  position: relative;
+  position: relative; min-width: 0; white-space: nowrap;
 }
 .tab.on { color: var(--chalk); }
 .tab.on::before {
@@ -307,7 +307,7 @@ body.immersive .toast { bottom: 120px; }
 .sticky-cta .link-btn { text-align: center; }
 
 /* ---------- CF running: the phase field ---------- */
-.screen-cf[data-phase], .screen-rehab[data-phase] { padding: 0; height: 100dvh; overflow: hidden; position: relative; display: flex; flex-direction: column; }
+.screen-cf[data-phase], .screen-rehab[data-phase], .screen-warmup[data-phase] { padding: 0; height: 100dvh; overflow: hidden; position: relative; display: flex; flex-direction: column; }
 .phase-field { --fill: 0; position: fixed; inset: 0; background: var(--surface); transition: background-color 0.25s; }
 .phase-fill { position: absolute; inset: 0; transform-origin: left center; transform: scaleX(var(--fill)); background: var(--chalk); will-change: transform; }
 .phase-word {

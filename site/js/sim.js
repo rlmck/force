@@ -51,17 +51,17 @@ export class SimModel {
   /**
    * A rehab set: the climber loads slowly to `target` and holds it on each pull of `protocol`.
    * opts: { overshootReps: [rep indexes that spike ~30 % over], stopAfter: reps pulled before letting go,
-   *         accuracy: SD of the per-rep plateau as a fraction of target }
+   *         accuracy: SD of the per-rep plateau as a fraction of target, targets: per-rep targets (warm-up ramp) }
    */
-  startSet(t0, protocol, target, { overshootReps = [], stopAfter = protocol.reps, accuracy = 0.025 } = {}) {
+  startSet(t0, protocol, target, { overshootReps = [], stopAfter = protocol.reps, accuracy = 0.025, targets = null } = {}) {
     const r = this.rng;
     this.protocol = protocol;
-    this.wobbleAmp = Math.min(1, 0.04 + target / 120);
+    this.wobbleAmp = Math.min(1, 0.04 + (targets ? Math.max(...targets) : target) / 120);
     this.cfStart = t0;
     this.reps = [];
     for (let i = 0; i < protocol.reps; i++) {
       this.reps.push({
-        plateau: i >= stopAfter ? 0 : target * (1 + accuracy * gauss(r)),
+        plateau: i >= stopAfter ? 0 : (targets?.[i] ?? target) * (1 + accuracy * gauss(r)),
         spike: overshootReps.includes(i) ? 1.32 : 1,
         delay: 0.3 + 0.3 * r(),
         rise: 0.9, // slow load-in, no jerky moves (p. 115)

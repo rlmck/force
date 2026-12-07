@@ -1,5 +1,5 @@
 // Settings (localStorage) and records (IndexedDB).
-import { APP_VERSION, CF_DEFAULTS, rehabOptions } from './core.js';
+import { APP_VERSION, CF_DEFAULTS, rehabOptions, warmupOptions } from './core.js';
 
 const DEFAULTS = {
   units: 'kg',
@@ -9,10 +9,12 @@ const DEFAULTS = {
   metric: CF_DEFAULTS.metric,
   sound: true,
   vibration: true,
-  simulator: false,
+  simulator: false, // developer only: open the app with ?sim=1 (on) or ?sim=0 (off)
   setupSeen: false,
   rehabInfoHidden: false, // "Don't show this next time" on the rehab info page
   rehab: {}, // overrides for the Inferred values in REHAB_DEFAULTS
+  warmupGrip: 'half', // key of WARMUP_GRIPS
+  warmup: {}, // overrides for WARMUP_INFERRED (pull and rest length)
 };
 const KEY = 'force.settings';
 
@@ -33,6 +35,10 @@ export const settings = (() => {
     rehabOptions: () => rehabOptions(data.rehab || {}),
     setRehab(k, v) {
       this.set('rehab', { ...(data.rehab || {}), [k]: v });
+    },
+    warmupOptions: () => warmupOptions(data.warmup || {}),
+    setWarmup(k, v) {
+      this.set('warmup', { ...(data.warmup || {}), [k]: v });
     },
   };
 })();

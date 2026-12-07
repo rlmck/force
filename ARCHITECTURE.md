@@ -23,9 +23,9 @@ WH-C06 adverts ──► source.js (ForceSource) ──'sample' event──► s
 | `site/js/store.js` | `settings` (localStorage key `force.settings`) and `db` (IndexedDB) |
 | `site/js/ui.js` | `h()` DOM helper, icons, sheets and toasts, hold buttons, steppers, `Gauge`, canvas charts, `shareFile` |
 | `site/js/audio.js` | Web Audio cues. `scheduleCF(t0, protocol)` schedules pull/rest beeps for any protocol; `beep('warn')` is the overshoot tone |
-| `site/js/screens/*.js` | One module per tab: `pull`, `cf`, `rehab`, `history`, `settings` (Settings also has Debug and Setup) |
+| `site/js/screens/*.js` | One module per tab: `warmup`, `pull`, `cf`, `rehab`, `history`, `settings` (Settings also has Debug and Setup) |
 | `site/sw.js` | Service worker. Network first (2.5 s timeout), cache fallback. `SHELL` list and `VERSION` |
-| `tools/` | `serve.mjs` (local server), `sim-cf.mjs` and `sim-rehab.mjs` (headless runs, also used in tests and CI), `make-icons.mjs` |
+| `tools/` | `serve.mjs` (local server), `sim-cf.mjs`, `sim-rehab.mjs` and `sim-warmup.mjs` (headless runs, also used in tests and CI), `make-icons.mjs` |
 | `test/` | `node:test` suites for `core.js` and the simulator |
 
 ## Routing
@@ -34,13 +34,14 @@ Hash routes, `#name/arg`. `route()` in `app.js` maps `name` to a `mount(view, ar
 
 | Hash | Screen |
 |---|---|
+| `#warmup` | Finger warm-up: setup, run and result (module state, nothing saved) |
 | `#pull` (default) | Pull max test |
 | `#cf` | CF test setup, run and result |
 | `#rehab`, `#rehab/new`, `#rehab/<blockId>`, `#rehab/run` | Rehab home, new block form, block page, session runner |
 | `#history`, `#result/<id>`, `#session/<id>`, `#rehab-session/<id>` | History list and detail views |
 | `#settings`, `#debug`, `#setup` | Settings, packet debug view, browser check |
 
-While `cfRunning()` or `rehabRunning()` is true, the router sends every other hash back to the running screen.
+While `warmupRunning()`, `cfRunning()` or `rehabRunning()` is true, the router sends every other hash back to the running screen.
 
 The rehab runner (`#rehab/run`) is a small state machine in module state `run`: `info → preflight → set ⇄ between → result` (`info` is skipped when `rehabInfoHidden` is set; the target is chosen on the block page). `run.locked` becomes true when the first timed set starts (that's when the session record is created) and false once it is saved.
 
@@ -52,7 +53,8 @@ The rehab runner (`#rehab/run`) is a small state machine in module state `run`: 
 - Events: `sample` (`detail = { t, raw, f, hex, parsed, dup }`, `f` is tared kg), `status`, `tare`.
 - `source.value`: latest tared kg. `source.zero()`: software tare from the last ~0.6 s.
 - `source.signal()`: `none | waiting | live | stale (> 1 s) | lost (> 3 s)`. `source.stats(windowS)`: rate, jitter, gaps, steady seconds.
-- Simulator hooks: `simStartCF(t0)`, `simStartSet(t0, protocol, target)`, `simStopCF()`, `simQuiet(on)`.
+- Simulator hooks: `simStartCF(t0)`, `simStartSet(t0, protocol, target)`, `simStartWarmup(t0, protocol, efforts)`, `simStopCF()`, `simQuiet(on)`.
+- The simulator is a developer tool, not in Settings. Open the app with `?sim=1` to turn it on and `?sim=0` to turn it off (it persists in `settings.simulator`). While it is on, tapping the scale chip offers to turn it off.
 - `now()` is `performance.now() / 1000`. All test timelines use it.
 
 Timed screens (CF test, rehab sets) set `t0 = now() + countdown`, listen to `sample`, and store `[t − t0, kg]`, rounded to ms and 0.01 kg. Phase and rep come from `phaseAt(el, protocol)` and `repWindow(i, protocol)` in `core.js`.
@@ -78,7 +80,7 @@ Things to keep in mind:
 
 ## Settings (localStorage)
 
-`force.settings` holds `units` (`kg | N`), `pullThreshold`, `endReps`, `correction`, `metric`, `sound`, `vibration`, `simulator`, `setupSeen`, `rehabInfoHidden` and `rehab` (overrides for the Inferred rehab values). Use `settings.analysisOptions()` for CF and `settings.rehabOptions()` for rehab; the latter clamps through `rehabOptions()` in `core.js`. CF and rehab records save the options they were analysed with.
+`force.settings` holds `units` (`kg | N`), `pullThreshold`, `endReps`, `correction`, `metric`, `sound`, `vibration`, `simulator`, `setupSeen`, `rehabInfoHidden`, `rehab` (overrides for the Inferred rehab values), `warmupGrip` and `warmup` (pull and rest length overrides). Settings groups them by mode: General, Warm-up, Pull, Critical Force, Rehab, Scale. Use `settings.analysisOptions()` for CF and `settings.rehabOptions()` for rehab; the latter clamps through `rehabOptions()` in `core.js`. CF and rehab records save the options they were analysed with.
 
 ## Analysis entry points (`core.js`)
 
@@ -88,4 +90,5 @@ Things to keep in mind:
 - Pull: `createPullDetector`, `asymmetry`.
 - CF: `CF_PROTOCOL`, `CF_DEFAULTS`, `repWindow`, `phaseAt`, `analyzeRep`, `analyzeCF`, `cfDefinition`.
 - Rehab: `REHAB_DEFAULTS`, `REHAB_INFERRED`, `rehabOptions`, `rehabSchedule`, `rehabPlan`, `rehabCalendar`, `startingTarget`, `nextTarget`, `rehabBand`, `analyzeRehabSet`, `summarizeRehabSession`, date helpers `localISO`, `addDays`, `daysBetween` (calendar days as `YYYY-MM-DD`, DST-safe).
+- Warm-up: `WARMUP_DEFAULTS`, `WARMUP_INFERRED`, `WARMUP_GRIPS`, `warmupOptions`, `effortWord`, `warmupEstimates`, `warmupTarget`, `warmupBand`, `analyzeWarmup`.
 - Export: `CSV_HEADER`, `recordsToCSV(records, analyze)`.

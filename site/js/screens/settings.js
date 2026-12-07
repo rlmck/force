@@ -1,4 +1,4 @@
-import { APP_VERSION, WHC06, CF_DEFAULTS, REHAB_DEFAULTS, REHAB_INFERRED } from '../core.js';
+import { APP_VERSION, WHC06, CF_DEFAULTS, REHAB_DEFAULTS, REHAB_INFERRED, WARMUP_DEFAULTS, WARMUP_INFERRED } from '../core.js';
 import { source, detectSupport, now } from '../source.js';
 import { settings } from '../store.js';
 import { h, icon, segmented, stepper, toggle, toast, shareFile, force, unit, info } from '../ui.js';
@@ -9,22 +9,24 @@ const linkRow = (label, href, sub) => h('a', { class: 'set-row link', href }, h(
 
 export function mountSettings(view) {
   const set = (k) => (v) => settings.set(k, v);
+  const refresh = (msg) => { view.replaceChildren(); mountSettings(view); toast(msg); };
+  const group = (title, ...rows) => h('section', { class: 'set-group' }, h('h2', {}, title), ...rows);
   view.append(
     h('header', { class: 'screen-head' }, h('h1', {}, 'Settings')),
-    h('section', { class: 'set-group' }, h('h2', {}, 'Display'),
+    group('General',
       row('Units', segmented([{ label: 'kg', value: 'kg' }, { label: 'newtons', value: 'N' }], settings.get('units'), set('units'))),
+      row('Sounds', toggle(settings.get('sound'), set('sound'), 'Sounds'), 'Beeps for pull and rest.'),
+      row('Vibration', toggle(settings.get('vibration'), set('vibration'), 'Vibration'), navigator.vibrate ? null : 'Not supported on this device')),
+    warmupGroup(refresh),
+    group('Pull',
       row('Pull threshold', stepper(settings.get('pullThreshold'), { min: 2, max: 40, step: 1, format: (v) => `${v} kg` }, set('pullThreshold')), 'A pull is logged when force passes this and drops back near zero.')),
-    h('section', { class: 'set-group' }, h('h2', {}, 'CF analysis'),
+    group('Critical Force',
       row('End reps averaged', stepper(settings.get('endReps'), { min: 3, max: 12, step: 1, format: (v) => `last ${v}` }, set('endReps')), `Giles et al. (2021) use the last ${CF_DEFAULTS.endReps} (the final minute). Baláš et al. (2024) use the last 3.`),
       row('Force per contraction', segmented([{ label: 'Mean', value: 'mean' }, { label: 'Peak', value: 'peak' }], settings.get('metric'), set('metric')), 'Both papers use mean force. Peak reads higher.'),
       row('Correction factor', stepper(settings.get('correction'), { min: 50, max: 100, step: 5, format: (v) => `${v} %` }, set('correction')), 'CF = this % of end-test force. 100 % is the published test definition.'),
-      h('button', { class: 'link-btn', onclick: () => { settings.set('endReps', CF_DEFAULTS.endReps); settings.set('metric', CF_DEFAULTS.metric); settings.set('correction', CF_DEFAULTS.correction); view.replaceChildren(); mountSettings(view); toast('CF defaults restored'); } }, 'Restore research defaults')),
-    rehabGroup(view),
-    h('section', { class: 'set-group' }, h('h2', {}, 'Cues'),
-      row('Sounds', toggle(settings.get('sound'), set('sound'), 'Sounds')),
-      row('Vibration', toggle(settings.get('vibration'), set('vibration'), 'Vibration'), navigator.vibrate ? null : 'Not supported on this device')),
-    h('section', { class: 'set-group' }, h('h2', {}, 'Scale'),
-      row('Simulator', toggle(settings.get('simulator'), (v) => { settings.set('simulator', v); if (v) source.startSim(); else source.stopSim(); toast(v ? 'Simulator on' : 'Simulator off'); }, 'Simulator'), 'Realistic fake readings for trying the app without the scale.'),
+      h('button', { class: 'link-btn', onclick: () => { settings.set('endReps', CF_DEFAULTS.endReps); settings.set('metric', CF_DEFAULTS.metric); settings.set('correction', CF_DEFAULTS.correction); refresh('CF defaults restored'); } }, 'Restore research defaults')),
+    rehabGroup(refresh),
+    group('Scale',
       h('div', { class: 'set-actions' },
         h('button', { class: 'btn ghost', onclick: () => connectScale({ acceptAll: false }) }, icon('bt', 18), 'Connect scale'),
         h('button', { class: 'btn ghost', onclick: () => connectScale({ acceptAll: true }) }, 'Pick from all devices')),
@@ -32,6 +34,15 @@ export function mountSettings(view) {
       linkRow('Debug', '#debug', 'Raw adverts, packet rate, jitter, packet log')),
     h('p', { class: 'about' }, `Force ${APP_VERSION}. Data stays on this phone. Reads the Weiheng WH-C06 from its Bluetooth advertisements (company ID 0x${WHC06.companyId.toString(16).padStart(4, '0')}).`),
   );
+}
+
+// ---- Warm-up (WARMUP_INFERRED) -------------------------------------------------------------------
+function warmupGroup(refresh) {
+  const o = settings.warmupOptions();
+  return h('section', { class: 'set-group' }, h('h2', {}, 'Warm-up'),
+    row('Pull length', stepper(o.work, { ...WARMUP_INFERRED.work, format: (v) => `${v} s` }, (v) => settings.setWarmup('work', v)), 'Short pulls, loaded smoothly.'),
+    row('Rest between pulls', stepper(o.rest, { ...WARMUP_INFERRED.rest, format: (v) => `${v} s` }, (v) => settings.setWarmup('rest', v)), null),
+    h('button', { class: 'link-btn', onclick: () => { settings.set('warmup', {}); refresh('Warm-up defaults restored'); } }, `Restore warm-up defaults (${WARMUP_DEFAULTS.work} s on, ${WARMUP_DEFAULTS.rest} s rest)`));
 }
 
 // ---- Rehab (the Inferred values in REHAB_DEFAULTS) ----------------------------------------------
@@ -46,13 +57,13 @@ const REHAB_ROWS = [
   ['painRaiseMax', 'Raise only if pain ≤', (v) => `${v} / 10`, 'Mild discomfort just past comfort is the aim (p. 182).'],
   ['painDropMin', 'Drop a step if pain ≥', (v) => `${v} / 10`, 'Sharp pain always drops a step and ends the session (p. 176).'],
 ];
-function rehabGroup(view) {
+function rehabGroup(refresh) {
   const o = settings.rehabOptions();
-  return h('section', { class: 'set-group' }, h('h2', {}, 'Rehab (Inferred values)'),
+  return h('section', { class: 'set-group' }, h('h2', {}, 'Rehab'),
     row('Info page before each session', toggle(!settings.get('rehabInfoHidden'), (v) => settings.set('rehabInfoHidden', !v), 'Info page before each session'), 'Safety, warm-up and cool-down on one page. Always under the ⓘ button.'),
     h('p', { class: 'set-sub wide' }, 'These are judgement calls, not numbers from the book. Each session saves the values it used.'),
     REHAB_ROWS.map(([k, label, format, sub]) => row(label, stepper(o[k], { ...REHAB_INFERRED[k], format }, (v) => settings.setRehab(k, v)), sub)),
-    h('button', { class: 'link-btn', onclick: () => { settings.set('rehab', {}); view.replaceChildren(); mountSettings(view); toast('Rehab defaults restored'); } },
+    h('button', { class: 'link-btn', onclick: () => { settings.set('rehab', {}); refresh('Rehab defaults restored'); } },
       `Restore rehab defaults (+${REHAB_DEFAULTS.step} kg, ±${REHAB_DEFAULTS.bandPct} %, +${REHAB_DEFAULTS.overshootPct} %)`));
 }
 
@@ -164,7 +175,7 @@ export function mountSetup(view) {
 
     let hero;
     if (s.iOS) {
-      hero = h('div', { class: 'setup-hero' }, h('h1', {}, 'Android Chrome required'), h('p', { class: 'lede' }, "iPhone and iPad browsers don't support Web Bluetooth, so Force can't hear the scale here. Open this page in Chrome on an Android phone."), h('p', { class: 'muted' }, 'You can still look around with the simulator.'));
+      hero = h('div', { class: 'setup-hero' }, h('h1', {}, 'Android Chrome required'), h('p', { class: 'lede' }, "iPhone and iPad browsers don't support Web Bluetooth, so Force can't hear the scale here. Open this page in Chrome on an Android phone."));
     } else if (s.ok) {
       hero = h('div', { class: 'setup-hero' }, h('h1', {}, 'Ready to connect'), h('p', { class: 'lede' }, 'This browser can listen to the scale. Hang it, press its button to wake it, then connect.'));
     } else {
@@ -181,8 +192,7 @@ export function mountSetup(view) {
       s.ok || s.iOS ? null : steps,
       h('div', { class: 'setup-actions' },
         h('button', { class: 'btn primary wide', onclick: () => { render(); toast(detectSupport().ok ? 'All set' : 'Still not available. Did Chrome relaunch?'); } }, 'Check again'),
-        s.ok ? h('button', { class: 'btn ghost wide', onclick: () => connectScale().then(() => (location.hash = '#pull')) }, 'Connect scale') : null,
-        h('button', { class: 'btn ghost wide', onclick: () => { settings.set('simulator', true); source.startSim(); location.hash = '#pull'; } }, 'Try the simulator')),
+        s.ok ? h('button', { class: 'btn ghost wide', onclick: () => connectScale().then(() => (location.hash = '#pull')) }, 'Connect scale') : null),
       h('button', { class: 'link-btn', onclick: () => info('Why a flag?', 'Normal Bluetooth gadgets connect and stream data. This scale never accepts a connection: it shouts its weight in the short “advertisement” packets every Bluetooth device sends. Chrome’s API for reading those packets (watchAdvertisements) is still marked experimental, so it is behind a flag.') }, 'Why is this needed?'),
     ].filter(Boolean));
   };

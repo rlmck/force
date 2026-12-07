@@ -3,6 +3,7 @@ import { source, detectSupport } from './source.js';
 import { settings, db } from './store.js';
 import { h, icon, toast, sheet } from './ui.js';
 import { mountPull } from './screens/pull.js';
+import { mountWarmup, warmupRunning } from './screens/warmup.js';
 import { mountCF, cfRunning, recoverInterrupted } from './screens/cf.js';
 import { mountRehab, mountRehabSession, rehabRunning, recoverRehab } from './screens/rehab.js';
 import { mountHistory, mountResult, mountSession } from './screens/history.js';
@@ -47,8 +48,12 @@ source.addEventListener('status', renderChip);
 
 export async function connectScale({ acceptAll = false } = {}) {
   if (source.mode === 'sim') {
-    const v = await sheet({ title: 'Simulator is on', body: 'Turn the simulator off in Settings to use the real scale.', buttons: [{ label: 'Open Settings', value: 'go', kind: 'primary' }, { label: 'Close', value: null }] });
-    if (v === 'go') location.hash = '#settings';
+    const v = await sheet({ title: 'Simulator is on', body: 'Readings are simulated. Turn the simulator off to use the real scale.', buttons: [{ label: 'Turn it off', value: 'off', kind: 'primary' }, { label: 'Close', value: null }] });
+    if (v === 'off') {
+      settings.set('simulator', false);
+      source.stopSim();
+      toast('Simulator off');
+    }
     return;
   }
   if (source.mode === 'ble' && !acceptAll) {
@@ -81,6 +86,7 @@ export { keepAwake };
 
 // ---- router ------------------------------------------------------------------------------------
 const TABS = [
+  { id: 'warmup', label: 'Warm-up', icon: 'warmup' },
   { id: 'pull', label: 'Pull', icon: 'pull' },
   { id: 'cf', label: 'CF test', icon: 'cf' },
   { id: 'rehab', label: 'Rehab', icon: 'rehab' },
@@ -99,6 +105,11 @@ function route() {
     toast('Test running. Hold Abort to stop it.');
     return;
   }
+  if (warmupRunning() && name !== 'warmup') {
+    history.replaceState(null, '', '#warmup');
+    toast('Warm-up running. Hold Stop to end it.');
+    return;
+  }
   if (rehabRunning() && !(name === 'rehab' && arg === 'run')) {
     history.replaceState(null, '', '#rehab/run');
     toast('Rehab session running. Finish it, or hold Abort to stop.');
@@ -113,7 +124,7 @@ function route() {
   window.scrollTo(0, 0);
   const tab = { result: 'history', session: 'history', 'rehab-session': 'history', debug: 'settings', setup: 'settings' }[name] || name;
   tabbar.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t.dataset.tab === tab));
-  const screens = { pull: mountPull, cf: mountCF, rehab: mountRehab, 'rehab-session': mountRehabSession, history: mountHistory, settings: mountSettings, result: mountResult, session: mountSession, debug: mountDebug, setup: mountSetup };
+  const screens = { warmup: mountWarmup, pull: mountPull, cf: mountCF, rehab: mountRehab, 'rehab-session': mountRehabSession, history: mountHistory, settings: mountSettings, result: mountResult, session: mountSession, debug: mountDebug, setup: mountSetup };
   const mount = screens[name] || mountPull;
   const view = h('section', { class: `screen screen-${name}` });
   main.append(view);
@@ -124,6 +135,12 @@ window.addEventListener('hashchange', route);
 // ---- boot --------------------------------------------------------------------------------------
 async function boot() {
   document.documentElement.dataset.version = APP_VERSION;
+  // Developer switch for the simulator (no longer in Settings): ?sim=1 turns it on, ?sim=0 off. It persists.
+  const simParam = new URLSearchParams(location.search).get('sim');
+  if (simParam != null) {
+    settings.set('simulator', simParam !== '0');
+    history.replaceState(null, '', location.pathname + location.hash);
+  }
   if (settings.get('simulator')) source.startSim();
   else if (support.ok) source.resume();
 

@@ -1,7 +1,7 @@
 // Force — pure analysis functions. No DOM, no browser APIs: everything here runs in Node tests too.
 // Times are in seconds, forces in kg. Sample arrays are [[t, f], ...] sorted by t.
 
-export const APP_VERSION = '1.2.0';
+export const APP_VERSION = '1.3.0';
 export const KG_TO_N = 9.80665;
 
 // ---------------------------------------------------------------------------------------------
@@ -768,6 +768,109 @@ export function summarizeRehabSession(sets, opts = {}) {
   const pains = sets.map((s) => s.pain).filter((p) => Number.isFinite(p));
   const allHit = work.length === o.workSets && work.every((s) => s.allHit === true && s.repsCompleted >= o.protocol.reps);
   return { planned, completed, repsHit, allHit, maxPain: pains.length ? Math.max(...pains) : null, sharp: sets.some((s) => s.sharp), workSetsDone: work.filter((s) => s.repsCompleted > 0).length };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Finger warm-up (no known max needed; see METHODS.md → Warm-up). Every number here is Inferred.
+// ---------------------------------------------------------------------------------------------
+export const WARMUP_DEFAULTS = Object.freeze({
+  countdown: 5,
+  work: 5, // s per pull
+  rest: 30, // s between pulls
+  // Effort per pull as % of today's max (≈ effort out of 10). The last pull gives the rough max.
+  efforts: Object.freeze([40, 50, 60, 70, 80, 85, 90]),
+  guideFrom: 2, // a target is shown from the 3rd pull, once two pulls have been measured
+  bandPct: 10, // ± band around the target on the gauge
+  overPct: 15, // "ease off" above target + this
+  activeMin: 1, // kg: a pull below this doesn't count (light first pulls on small hands)
+  edge: 20, // mm
+});
+export const WARMUP_INFERRED = Object.freeze({
+  work: { min: 3, max: 7, step: 1 },
+  rest: { min: 15, max: 60, step: 5 },
+});
+export const WARMUP_GRIPS = Object.freeze({ half: 'Half crimp', drag: '3 finger drag' });
+
+/** WARMUP_DEFAULTS with the user's overrides (clamped). */
+export function warmupOptions(over = {}) {
+  const o = { ...WARMUP_DEFAULTS };
+  for (const [k, r] of Object.entries(WARMUP_INFERRED)) {
+    const v = Number(over?.[k]);
+    if (over?.[k] != null && Number.isFinite(v)) o[k] = Math.min(r.max, Math.max(r.min, v));
+  }
+  o.protocol = { reps: o.efforts.length, work: o.work, rest: o.rest };
+  return o;
+}
+
+/** Plain-words effort for a % of today's max. */
+export function effortWord(pct) {
+  if (pct <= 45) return 'Easy';
+  if (pct <= 65) return 'Moderate';
+  if (pct <= 80) return 'Firm';
+  return 'Strong, controlled';
+}
+
+/**
+ * Today's max implied by each measured pull: peak ÷ effort. null where nobody pulled.
+ * peaks: [kg | null] in pull order.
+ */
+export function warmupEstimates(peaks, opts = {}) {
+  const o = warmupOptions(opts);
+  return peaks.map((p, i) => (Number.isFinite(p) && p >= o.activeMin && o.efforts[i] ? p / (o.efforts[i] / 100) : null));
+}
+
+/**
+ * Target for pull `j` from the pulls before it: effort_j × median of the earlier estimates.
+ * null for the first `guideFrom` pulls (go by feel) or when nothing was measured yet.
+ */
+export function warmupTarget(j, peaks, opts = {}) {
+  const o = warmupOptions(opts);
+  if (j < o.guideFrom || j >= o.efforts.length) return null;
+  const est = warmupEstimates(peaks.slice(0, j), o).filter((x) => x != null);
+  if (!est.length) return null;
+  return round1((o.efforts[j] / 100) * median(est));
+}
+
+/** Gauge band around a warm-up target. */
+export function warmupBand(target, opts = {}) {
+  const o = warmupOptions(opts);
+  return { lo: target * (1 - o.bandPct / 100), hi: target * (1 + o.bandPct / 100), over: target * (1 + o.overPct / 100) };
+}
+
+/**
+ * Analyse a warm-up from raw [t, kg] samples (t = 0 at the first pull cue).
+ * Each pull goes through analyzeRep. `roughMax` = last pull's peak ÷ its effort (null if it wasn't pulled).
+ */
+export function analyzeWarmup(samples, { pullsDone, ...opts } = {}) {
+  const o = warmupOptions(opts);
+  const P = o.protocol;
+  const n = Math.min(P.reps, pullsDone ?? P.reps);
+  const pulls = [];
+  const peaks = [];
+  for (let i = 0; i < n; i++) {
+    const r = analyzeRep(samples, i, { protocol: P, activeMin: o.activeMin });
+    const pulled = r.peak >= o.activeMin;
+    const target = warmupTarget(i, peaks, o);
+    peaks.push(pulled ? r.peak : null);
+    pulls.push({
+      index: i,
+      effort: o.efforts[i],
+      word: effortWord(o.efforts[i]),
+      target,
+      peak: pulled ? r.peak : null,
+      over: pulled && target != null && r.peak > warmupBand(target, o).over,
+      valid: r.valid,
+    });
+  }
+  const est = warmupEstimates(peaks, o);
+  const last = P.reps - 1;
+  const measured = peaks.filter((p) => p != null);
+  return {
+    pulls,
+    best: measured.length ? Math.max(...measured) : null,
+    roughMax: n > last && est[last] != null ? round1(est[last]) : null,
+    complete: n >= P.reps,
+  };
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -2,6 +2,23 @@
 
 All of the maths is in `site/js/core.js`. It is pure functions with Node tests in `test/`. Times are in seconds from `performance.now()`, and forces are in kg after software tare.
 
+## Warm-up
+
+The Warm-up tab is a guided finger warm-up on a 20 mm edge, in half crimp or 3 finger drag. It needs no known max: the scale works out the user's level from the pulls already done. Nothing is saved to History yet. Every number below is **Inferred** (a judgement call, not from a paper or the book) and lives in the frozen `WARMUP_DEFAULTS`; pull and rest length can be changed in Settings → Warm-up (`WARMUP_INFERRED`).
+
+| Rule | Value |
+|---|---|
+| Pulls | **7**: 6 ramp pulls, then a final pull |
+| Timing | **5 s** pull, **30 s** rest (Settings: 3–7 s and 15–60 s), after a 5 s countdown |
+| Effort per pull, % of today's max (≈ effort out of 10) | 40, 50, 60, 70, 80, 85, 90. Never all-out |
+| Words | ≤ 45 % Easy, ≤ 65 % Moderate, ≤ 80 % Firm, above that Strong, controlled |
+| Target | None for pulls 1 and 2 (by feel). From pull 3: effort × the **median** of (peak ÷ effort) over the pulls so far. The median keeps one odd pull from moving the target much |
+| Band on the gauge | Target ± **10 %**. Above target + **15 %** the screen says "Ease off" and the pull is flagged |
+| Peak per pull | `analyzeRep` with the warm-up protocol (cue − 0.5 s to end + 1 s). Under **1 kg** counts as not pulled |
+| Rough max | Last pull's peak ÷ 0.90. Shown only if the last pull was done. It is a guide for the day, not a test result |
+
+The rough max assumes effort out of 10 tracks % of max roughly linearly. People misjudge effort, so the app labels it an estimate and points to the Pull screen for a real number.
+
 ## Pull detection (Pull screen)
 
 A pull starts when force goes above the **pull threshold** (default 5 kg, set in Settings). It ends when force drops to `max(1 kg, 35 % of threshold)`. Pulls shorter than 0.25 s are ignored. The logged value is the peak.

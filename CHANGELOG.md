@@ -2,6 +2,13 @@
 
 `APP_VERSION` (core.js) and `package.json` follow the release. `VERSION` in `site/sw.js` gets a `-n` suffix that is bumped on every deploy.
 
+## 1.3.0 (sw `force-1.3.0-1`)
+
+- **Warm-up tab**: a guided finger warm-up for anyone, no known max needed. Pick half crimp or 3 finger drag on a 20 mm edge, then 7 short pulls (5 s on, 30 s rest) from easy to strong but controlled. From pull 3 the gauge shows a target based on your earlier pulls. Ends with a rough max for today. Nothing is saved yet.
+- Settings are grouped by mode: General, Warm-up, Pull, Critical Force, Rehab, Scale.
+- The simulator is no longer in Settings or on the Setup screen. Developers open the app with `?sim=1` (`?sim=0` to turn it off).
+- `tools/sim-warmup.mjs` and `test/warmup.test.mjs`.
+
 ## 1.2.0 (sw `force-1.2.0-1`)
 
 - Rehab is simpler. A new block needs only the injured hand and a starting target (the rest is under "More details"). No "I understand" step.

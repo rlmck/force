@@ -48,6 +48,7 @@ const ICONS = {
   bt: 'M7 7l10 10-5 4V3l5 4L7 17',
   rehab: 'M5.2 14.3l9.1-9.1a3.5 3.5 0 0 1 5 5l-9.1 9.1a3.5 3.5 0 0 1-5-5zM9.75 9.75l4.5 4.5M10.5 13.5h.01M13.5 10.5h.01',
   check: 'M5 12.5l4.5 4.5L19 7.5',
+  warmup: 'M12 3c.6 3.2 5 5.4 5 10a5 5 0 0 1-10 0c0-2.6 1.3-4.3 2.6-5.4.2 1.8 1 3 2.4 3.4C11.4 8.6 11 6 12 3z',
 };
 export function icon(name, size = 22) {
   return h('svg:svg', { viewBox: '0 0 24 24', width: size, height: size, fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, h('svg:path', { d: ICONS[name] }));
