@@ -1,7 +1,7 @@
 import { CF_PROTOCOL, phaseAt, totalDuration } from '../core.js';
 import { source, now } from '../source.js';
 import { settings, db, newId, recentNames } from '../store.js';
-import { h, Gauge, niceMax, force, unit, segmented, toast, holdButton, clock, sheet } from '../ui.js';
+import { h, Gauge, niceMax, force, unit, segmented, toast, holdButton, clock, sheet, nav, backHook } from '../ui.js';
 import { unlockAudio, scheduleCF, beep } from '../audio.js';
 import { connectScale, keepAwake } from '../app.js';
 
@@ -47,7 +47,7 @@ export async function recoverInterrupted() {
       buttons: [{ label: 'Discard', value: 'discard', kind: 'ghost' }, { label: 'View result', value: 'view', kind: 'primary' }],
     });
     if (v === 'discard') await db.delete(r.id);
-    else if (v === 'view') location.hash = `#result/${r.id}`;
+    else if (v === 'view') nav(`#result/${r.id}`);
   }
 }
 
@@ -153,7 +153,7 @@ async function finish(status, done) {
   stage = 'setup';
   await db.put(t.record);
   document.body.classList.remove('immersive');
-  location.hash = `#result/${t.record.id}`;
+  nav(`#result/${t.record.id}`);
 }
 
 function abort() {
@@ -172,6 +172,13 @@ export function mountCF(view) {
     view.replaceChildren();
     delete view.dataset.phase;
     cleanup = fn(view, go) || null;
+  };
+  // Back from the signal check returns to the details form.
+  backHook.fn = () => {
+    if (test || stage !== 'preflight') return false;
+    stage = 'setup';
+    go(setupView);
+    return true;
   };
   go(test ? runningView : stage === 'preflight' ? preflightView : setupView);
   return () => cleanup?.();

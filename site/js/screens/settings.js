@@ -1,7 +1,7 @@
 import { APP_VERSION, WHC06, CF_DEFAULTS, REHAB_DEFAULTS, REHAB_INFERRED, STRENGTH_DEFAULTS, STRENGTH_INFERRED, WARMUP_DEFAULTS, WARMUP_INFERRED } from '../core.js';
 import { source, detectSupport, now } from '../source.js';
 import { settings } from '../store.js';
-import { h, icon, segmented, stepper, toggle, toast, shareFile, force, unit, info } from '../ui.js';
+import { h, icon, segmented, stepper, toggle, toast, shareFile, force, unit, info, nav } from '../ui.js';
 import { connectScale } from '../app.js';
 
 const row = (label, control, sub) => h('div', { class: 'set-row' }, h('div', { class: 'set-text' }, h('div', { class: 'set-label' }, label), sub ? h('div', { class: 'set-sub' }, sub) : null), control);
@@ -56,19 +56,17 @@ function warmupGroup(refresh) {
 
 // ---- Rehab (the Inferred values in REHAB_DEFAULTS) ----------------------------------------------
 const REHAB_ROWS = [
-  ['step', 'Raise per session', (v) => `${v} kg`, `When every rep hit the band and pain stayed low. The book's training step is 2.5 kg (p. 115); rehab uses vastly reduced loads (p. 180).`],
+  ['step', 'Raise per session', (v) => `${v} kg`, `When every rep hit the band with no sharp pain. The book's training step is 2.5 kg (p. 115); rehab uses vastly reduced loads (p. 180).`],
   ['healthyMaxPct', 'Start, % of uninjured max', (v) => `${v} %`, 'Starting target when no pre-injury baseline is entered. The book only says "extremely low load" (p. 182).'],
   ['warmupPct', 'Warm-up set load', (v) => `${v} %`, "Of today's target, 1 set × 3 reps (first grip is a warm-up, p. 118)."],
   ['warmupRest', 'Rest after warm-up', (v) => `${v} s`, null],
   ['bandPct', 'Target band', (v) => `± ${v} %`, 'Shown on the gauge during reps.'],
   ['hitPct', 'Rep counts as hit', (v) => `${v} % in band`, 'Share of the 10 s pull spent inside the band.'],
   ['overshootPct', 'Overshoot warning', (v) => `+${v} %`, 'Load slowly, no jerky moves (p. 115). A tone plays above this.'],
-  ['painRaiseMax', 'Raise only if pain ≤', (v) => `${v} / 10`, 'Mild discomfort just past comfort is the aim (p. 182).'],
-  ['painDropMin', 'Drop a step if pain ≥', (v) => `${v} / 10`, 'Sharp pain always drops a step and ends the session (p. 176).'],
 ];
 function rehabGroup(refresh) {
   const o = settings.rehabOptions();
-  return group('rehab', 'Rehab', 'Info page, targets, band, pain rules',
+  return group('rehab', 'Rehab', 'Info page, targets, band',
     row('Info page before each session', toggle(!settings.get('rehabInfoHidden'), (v) => settings.set('rehabInfoHidden', !v), 'Info page before each session'), 'Safety, warm-up and cool-down on one page. Always under the ⓘ button.'),
     h('p', { class: 'set-sub wide' }, 'These are judgement calls, not numbers from the book. Each session saves the values it used.'),
     REHAB_ROWS.map(([k, label, format, sub]) => row(label, stepper(o[k], { ...REHAB_INFERRED[k], format }, (v) => settings.setRehab(k, v)), sub)),
@@ -219,7 +217,7 @@ export function mountSetup(view) {
       s.ok || s.iOS ? null : steps,
       h('div', { class: 'setup-actions' },
         h('button', { class: 'btn primary wide', onclick: () => { render(); toast(detectSupport().ok ? 'All set' : 'Still not available. Did Chrome relaunch?'); } }, 'Check again'),
-        s.ok ? h('button', { class: 'btn ghost wide', onclick: () => connectScale().then(() => (location.hash = '#pull')) }, 'Connect scale') : null),
+        s.ok ? h('button', { class: 'btn ghost wide', onclick: () => connectScale().then(() => (nav('#pull'))) }, 'Connect scale') : null),
       h('button', { class: 'link-btn', onclick: () => info('Why a flag?', 'Normal Bluetooth gadgets connect and stream data. This scale never accepts a connection: it shouts its weight in the short “advertisement” packets every Bluetooth device sends. Chrome’s API for reading those packets (watchAdvertisements) is still marked experimental, so it is behind a flag.') }, 'Why is this needed?'),
     ].filter(Boolean));
   };

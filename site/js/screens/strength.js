@@ -6,7 +6,7 @@ import {
 } from '../core.js';
 import { source, now } from '../source.js';
 import { settings, db, newId } from '../store.js';
-import { h, icon, Gauge, niceMax, force, forceU, unit, segmented, stepper, toast, holdButton, clock, sheet, confirmSheet, dateTime, drawSetTrace, shareFile } from '../ui.js';
+import { h, icon, Gauge, niceMax, force, forceU, unit, segmented, stepper, toast, holdButton, clock, sheet, confirmSheet, dateTime, drawSetTrace, shareFile, nav, backHook } from '../ui.js';
 import { unlockAudio, scheduleCF } from '../audio.js';
 import { connectScale, keepAwake } from '../app.js';
 import { exportPayload, stamp } from './history.js';
@@ -99,7 +99,7 @@ export async function recoverStrength() {
       buttons: [{ label: 'Discard', value: 'discard', kind: 'ghost' }, { label: 'View', value: 'view', kind: 'primary' }],
     });
     if (v === 'discard') await db.delete(r.id);
-    else if (v === 'view') location.hash = `#strength-session/${r.id}`;
+    else if (v === 'view') nav(`#strength-session/${r.id}`);
   }
 }
 
@@ -230,7 +230,7 @@ function newBlockView(view) {
     };
     await db.put(block);
     draft = null;
-    location.hash = `#strength/${block.id}`;
+    nav(`#strength/${block.id}`);
   }
 
   put(view,
@@ -301,7 +301,7 @@ function blockView(view, id) {
     const logTable = block.log.length && !legacy(block)
       ? h('table', { class: 'rep-table log-table' },
         h('thead', {}, h('tr', {}, ['#', 'Date', 'Week', 'Grip', 'Hand', 'Load', 'Pulls'].map((c) => h('th', {}, c)))),
-        h('tbody', {}, block.log.flatMap((e) => (e.grips || []).map((g, k) => h('tr', { class: g.repsHit < g.planned ? 'bad' : '', onclick: () => (location.hash = `#strength-session/${e.sessionId}`) },
+        h('tbody', {}, block.log.flatMap((e) => (e.grips || []).map((g, k) => h('tr', { class: g.repsHit < g.planned ? 'bad' : '', onclick: () => nav(`#strength-session/${e.sessionId}`) },
           h('td', {}, k ? '' : e.index + 1), h('td', {}, k ? '' : fmtDate(e.date, { day: 'numeric', month: 'short' })), h('td', {}, k ? '' : (e.week ?? 0) + 1),
           h('td', {}, m.grips[g.grip]?.name || g.grip + 1), h('td', {}, g.hand), h('td', {}, force(g.target)), h('td', {}, `${g.repsHit}/${g.planned}`))))))
       : null;
@@ -329,7 +329,7 @@ function blockView(view, id) {
           for (const s of sessions) await db.delete(s.id);
           await db.delete(block.id);
           toast('Deleted');
-          location.hash = '#strength';
+          nav('#strength');
         } }, icon('trash', 18), 'Delete')),
     );
   });
@@ -350,7 +350,7 @@ function endOfBlock(block) {
       h('p', {}, 'Expect the load to go up by a few per cent of body weight over a block. If the combined training load gets too high, take a break after a couple of blocks.')),
     h('div', { class: 'export-bar' },
       h('a', { class: 'btn ghost', href: '#pull' }, 'Retest on Pull'),
-      h('button', { class: 'btn primary', onclick: () => { draft = freshDraft(block); location.hash = '#strength/new'; } }, 'Next block')));
+      h('button', { class: 'btn primary', onclick: () => { draft = freshDraft(block); nav('#strength/new'); } }, 'Next block')));
 }
 
 // =================================================================================================
@@ -385,7 +385,7 @@ async function startSession(block, chosen) {
     restEnd: null,
     ending: false,
   };
-  location.hash = '#strength/run';
+  nav('#strength/run');
 }
 
 function lockAndCreate() {
@@ -420,6 +420,14 @@ const endRun = () => (run = null);
 // Runner views
 // =================================================================================================
 function mountRunner(view) {
+  // Back before the first set, or after saving, goes to the block page (like Cancel / Done).
+  backHook.fn = () => {
+    if (!run || run.locked) return false;
+    const id = run.blockId;
+    endRun();
+    nav(`#strength/${id}`);
+    return true;
+  };
   let cleanup = null;
   const go = () => {
     cleanup?.();
@@ -439,7 +447,7 @@ const stepHead = (title, lede, back) => h('header', { class: 'screen-head' },
   h('p', { class: 'step-kicker' }, `Session ${run.index + 1} · ${blockTitle(run.block)}`),
   h('h1', {}, title),
   lede ? h('p', { class: 'lede' }, lede) : null);
-const cancelLink = () => h('button', { class: 'back-btn', onclick: () => { const id = run.blockId; endRun(); location.hash = `#strength/${id}`; } }, '‹ Cancel');
+const cancelLink = () => h('button', { class: 'back-btn', onclick: () => { const id = run.blockId; endRun(); nav(`#strength/${id}`); } }, '‹ Cancel');
 
 function infoView(view, go) {
   const hide = h('input', { type: 'checkbox' });
@@ -800,7 +808,7 @@ function resultView(view) {
   const res = rec.result;
   const block = run.block;
   const plan = planFor(block, run.opts);
-  const leave = () => { const id = run.blockId; endRun(); location.hash = `#strength/${id}`; };
+  const leave = () => { const id = run.blockId; endRun(); nav(`#strength/${id}`); };
   const hit = rec.sets.reduce((n, s) => n + (s.repsHit || 0), 0);
   const planned = rec.plan.reduce((n, it) => n + it.reps, 0);
   const nextWk = plan.nextIndex != null ? strengthWeek(plan.nextIndex, run.opts) : null;
@@ -813,7 +821,7 @@ function resultView(view) {
     h('p', { class: 'muted small' }, REST_DAYS),
     h('div', { class: 'sticky-cta' },
       h('button', { class: 'btn primary wide', onclick: leave }, 'Done'),
-      h('button', { class: 'link-btn', onclick: () => { const id = rec.id; endRun(); location.hash = `#strength-session/${id}`; } }, 'View the data')),
+      h('button', { class: 'link-btn', onclick: () => { const id = rec.id; endRun(); nav(`#strength-session/${id}`); } }, 'View the data')),
   );
 }
 
@@ -866,7 +874,7 @@ export function mountStrengthSession(view, id) {
           if (!(await confirmSheet('Delete this session?', 'It is removed from this phone. The block keeps its summary line for it.'))) return;
           await db.delete(r.id);
           toast('Deleted');
-          location.hash = '#history';
+          nav('#history');
         } }, icon('trash', 18), 'Delete')),
     );
     const draw = () => canvases.forEach(([c, set, a]) => drawSetTrace(c, set.samples || [], { protocol: set.protocol, target: set.target, band: a.band }));

@@ -8,6 +8,13 @@
 - Default grips are open hand, full crimp and half crimp (editable, 1 to 4), left then right or both hands. The suggested load is 75 % of your best Pull (Inferred).
 - Timed sets can now have different pull lengths (`works` in the protocol).
 - Blocks made with 1.4.0 are marked as the old routine; their sessions stay in History.
+- Rehab's optional uninjured-hand set keeps its own numbers (`OTHER_HAND`: 60 % start, ± 1 kg), and uses the ladders' pull check.
+
+## 1.4.0 follow-ups (sw `force-1.4.0-2`)
+
+- Rehab no longer asks for a 0–10 pain rating after each set. "Sharp pain: stop" during a set is the pain signal. A session where every working rep hits the band raises the target; Settings → Rehab drops the two pain rows. Older sessions keep their ratings.
+- Rehab: in each 3 min rest after a working set you can do one optional strength set with your uninjured hand (7 × 7 s / 3 s, about 70 s). Its target starts at 60 % of that hand's max (from the block or the latest Pull), and goes up 1 kg when every rep is at target, down 1 kg under half (Max strength's rules). Saved with the session, shown in History and the CSV.
+- The Android back button goes up a level (e.g. CF test → Train → Pull, a History detail → History) instead of retracing every screen. On Pull it leaves the app. Back from the CF signal check returns to the details.
 
 ## 1.4.0 (sw `force-1.4.0-1`)
 

@@ -98,12 +98,15 @@ test('nextTarget: raise / repeat / drop / stop', () => {
   assert.equal(nextTarget(8, { allHit: true, maxPain: 2 }).target, 9);
   assert.equal(nextTarget(8, { allHit: true, maxPain: 0 }, { step: 0.5 }).target, 8.5);
   // repeat: pain 3–4, or reps missed
-  for (const r of [{ allHit: true, maxPain: 3 }, { allHit: true, maxPain: 4 }, { allHit: false, maxPain: 1 }, { allHit: true, maxPain: null }]) {
+  for (const r of [{ allHit: true, maxPain: 3 }, { allHit: true, maxPain: 4 }, { allHit: false, maxPain: 1 }, { allHit: false, maxPain: null }]) {
     const d = nextTarget(8, r);
     assert.equal(d.action, 'repeat', JSON.stringify(r));
     assert.equal(d.target, 8);
     assert.equal(d.drops, 0);
   }
+  // no pain rating (sessions no longer ask): raise on all reps hit
+  assert.equal(nextTarget(8, { allHit: true, maxPain: null }).action, 'raise');
+  assert.equal(nextTarget(8, { allHit: true }).reason, 'All reps in the band.');
   // drop: pain ≥ 5 or sharp
   const d1 = nextTarget(8, { allHit: true, maxPain: 5 });
   assert.equal(d1.action, 'drop');
@@ -235,4 +238,19 @@ test('CSV has rehab rows', () => {
   assert.equal(row[head.indexOf('set')], 'W');
   assert.equal(row[head.indexOf('session')], '3');
   assert.equal(lines[4].split(',')[head.indexOf('set')], '1');
+});
+
+test('otherHandNext: uninjured hand during rehab rests', async () => {
+  const { otherHandNext, OTHER_HAND } = await import('../site/js/core.js');
+  const P = OTHER_HAND.protocol;
+  const set = (repsHit, repsCompleted = P.reps) => ({ kind: 'other', protocol: P, repsCompleted, repsHit });
+  assert.equal(otherHandNext(20, [{ kind: 'work', repsCompleted: 6, repsHit: 6 }]).action, null, 'no other-hand sets');
+  assert.equal(otherHandNext(20, [set(7, 0)]).action, null, 'a set aborted in its countdown does not count');
+  const up = otherHandNext(20, [set(7), set(7), set(7)]);
+  assert.deepEqual([up.action, up.target, up.hit, up.planned], ['raise', 21, 21, 21]);
+  assert.equal(otherHandNext(20, [set(7), set(5)]).action, 'repeat');
+  const down = otherHandNext(20, [set(2), set(3)]);
+  assert.deepEqual([down.action, down.target], ['drop', 19]);
+  assert.equal(otherHandNext(1, [set(0)]).target, 1, 'floor at minTarget');
+  assert.equal(otherHandNext(20, [set(7)], { handRaise: 2.5 }).target, 21, 'own raise (OTHER_HAND), not a Max strength setting');
 });

@@ -1,6 +1,6 @@
 import { analyzeCF, recordsToCSV, APP_VERSION, QUALITY_RULES, asymmetry } from '../core.js';
 import { settings, db } from '../store.js';
-import { h, icon, force, forceU, unit, pct, dateTime, toast, confirmSheet, infoButton, drawRepChart, drawTrace, shareFile, sparkline } from '../ui.js';
+import { h, icon, force, forceU, unit, pct, dateTime, toast, confirmSheet, infoButton, drawRepChart, drawTrace, shareFile, sparkline, nav } from '../ui.js';
 
 const HAND = { L: 'Left hand', R: 'Right hand', B: 'Both hands' };
 
@@ -125,7 +125,7 @@ async function deleteRecord(r) {
   if (await confirmSheet('Delete this record?', 'It is removed from this phone. Export it first if you want a copy.')) {
     await db.delete(r.id);
     toast('Deleted');
-    location.hash = '#history';
+    nav('#history');
   }
 }
 
@@ -133,7 +133,7 @@ async function deleteRecord(r) {
 export function mountSession(view, id) {
   db.get(id).then((r) => {
     if (!r) return view.append(h('p', { class: 'empty' }, 'This record no longer exists.'));
-    if (r.type !== 'pulls') return (location.hash = r.type === 'rehab-session' ? `#rehab-session/${id}` : r.type === 'strength-session' ? `#strength-session/${id}` : `#result/${id}`);
+    if (r.type !== 'pulls') return nav(r.type === 'rehab-session' ? `#rehab-session/${id}` : r.type === 'strength-session' ? `#strength-session/${id}` : `#result/${id}`);
     const max = Math.max(...r.pulls.map((p) => p.peak));
     const byName = new Map();
     for (const p of r.pulls) {
@@ -180,9 +180,9 @@ export function mountResult(view, id) {
   let cleanup = [];
   db.get(id).then((r) => {
     if (!r) return view.append(h('p', { class: 'empty' }, 'This record no longer exists.'));
-    if (r.type === 'rehab-session') return (location.hash = `#rehab-session/${id}`);
-    if (r.type === 'strength-session') return (location.hash = `#strength-session/${id}`);
-    if (r.type !== 'cf') return (location.hash = `#session/${id}`);
+    if (r.type === 'rehab-session') return (nav(`#rehab-session/${id}`));
+    if (r.type === 'strength-session') return (nav(`#strength-session/${id}`));
+    if (r.type !== 'cf') return (nav(`#session/${id}`));
     const body = h('div');
     view.append(body);
     const render = () => {

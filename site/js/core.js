@@ -676,9 +676,10 @@ export function startingTarget({ baseline, healthyMax } = {}, opts = {}) {
 /**
  * Progression after a session (Inferred, built on the book's rules).
  * result: { allHit, maxPain, sharp, prevDrops }
- *  - all reps in band and pain ≤ painRaiseMax → raise by `step`
- *  - pain ≥ painDropMin or sharp pain → drop one step; `dropsToStop` drops in a row → stop
- *  - otherwise (pain in between, or reps missed) → repeat
+ *  - all reps in band (and, for older sessions with a pain rating, pain ≤ painRaiseMax) → raise by `step`
+ *  - sharp pain (or a rated pain ≥ painDropMin) → drop one step; `dropsToStop` drops in a row → stop
+ *  - otherwise (reps missed, or a rated pain in between) → repeat
+ * Sessions no longer ask for a 0–10 pain rating (maxPain null); "Sharp pain: stop" is the pain signal.
  */
 export function nextTarget(prev, result = {}, opts = {}) {
   const o = rehabOptions(opts);
@@ -691,8 +692,8 @@ export function nextTarget(prev, result = {}, opts = {}) {
     if (drops >= o.dropsToStop) return { action: 'stop', target, drops, reason: `${why}, and the second drop in a row.` };
     return { action: 'drop', target, drops, reason: `${why}: dropping one step.` };
   }
-  if (result.allHit && pain != null && pain <= o.painRaiseMax) return { action: 'raise', target: round1(prev + o.step), drops: 0, reason: `All reps in the band with pain ${pain}/10.` };
-  const reason = !result.allHit ? 'Some reps missed the target band: repeat the same target.' : pain == null ? 'No pain rating: repeat the same target.' : `Pain ${pain}/10: repeat the same target.`;
+  if (result.allHit && (pain == null || pain <= o.painRaiseMax)) return { action: 'raise', target: round1(prev + o.step), drops: 0, reason: pain == null ? 'All reps in the band.' : `All reps in the band with pain ${pain}/10.` };
+  const reason = !result.allHit ? 'Some reps missed the target band: repeat the same target.' : `Pain ${pain}/10: repeat the same target.`;
   return { action: 'repeat', target: round1(prev), drops: 0, reason };
 }
 
@@ -860,6 +861,7 @@ export function ladderProtocol(hangs, opts = {}) {
 }
 
 const ladderLength = (p) => totalDuration(p) - p.rest;
+const roundHalf = (x) => Math.round(x * 2) / 2;
 
 /**
  * The timed ladders of one session, in order. grips: [{ name, targets: { L, R } or { B } }] (load per hand).
@@ -943,6 +945,31 @@ export function analyzeStrengthSet(samples, { target, protocol, repsCompleted, .
     patchy: reps.filter((r) => !r.valid).length,
     pairGap,
   };
+}
+
+// ---- Rehab: training the uninjured hand during the 3 min rests (Inferred) -------------------------
+// One strength set on the other hand after each working set: 7 × 7 s on / 3 s off, the first set of the book's
+// intermediate and advanced routines (p. 120–122), about 70 s, so it fits inside the 3 min rest. Alternating
+// hands with the rest shared is the book's one-arm pattern (p. 148). Target, raise and drop rules are Max strength's.
+// Rehab's optional uninjured-hand set (see METHODS.md → Rehab, 5a). Its own numbers, so changes to Max strength don't move it.
+export const OTHER_HAND = Object.freeze({ protocol: Object.freeze({ reps: 7, work: 7, rest: 3 }), fallback: 10, startPct: 60, raise: 1, dropPct: 50 });
+
+/**
+ * Next other-hand target after a rehab session. sets: the session's sets; only kind 'other' with reps started count.
+ *  - every rep at target → raise by OTHER_HAND.raise
+ *  - fewer than OTHER_HAND.dropPct % of the planned reps → drop by OTHER_HAND.raise
+ *  - otherwise repeat. No other-hand sets → action null, target unchanged.
+ */
+export function otherHandNext(target, sets = [], opts = {}) {
+  const o = strengthOptions(opts);
+  const done = sets.filter((s) => s.kind === 'other' && s.repsCompleted > 0);
+  if (!done.length || !(target > 0)) return { action: null, target, hit: 0, planned: 0, sets: 0 };
+  const planned = done.reduce((n, s) => n + (s.protocol?.reps || 0), 0);
+  const hit = done.reduce((n, s) => n + (s.repsHit || 0), 0);
+  const base = { hit, planned, sets: done.length };
+  if (hit >= planned) return { action: 'raise', target: roundHalf(target + OTHER_HAND.raise), ...base };
+  if (hit < (planned * OTHER_HAND.dropPct) / 100) return { action: 'drop', target: Math.max(o.minTarget, roundHalf(target - OTHER_HAND.raise)), ...base };
+  return { action: 'repeat', target, ...base };
 }
 
 /**
@@ -1103,13 +1130,16 @@ export function recordsToCSV(records, analyze) {
     } else if (rec.type === 'rehab-session') {
       let w = 0;
       for (const set of rec.sets || []) {
-        const label = set.kind === 'warmup' ? 'W' : String(++w);
-        const a = analyzeRehabSet(set.samples || [], { ...(rec.options || {}), target: set.target, protocol: set.protocol, repsCompleted: set.repsCompleted });
+        const other = set.kind === 'other'; // uninjured hand, analysed as a strength set
+        const label = set.kind === 'warmup' ? 'W' : other ? `O${set.hand || ''}` : String(++w);
+        const a = other
+          ? analyzeStrengthSet(set.samples || [], { ...(rec.strengthOptions || {}), target: set.target, protocol: set.protocol, repsCompleted: set.repsCompleted })
+          : analyzeRehabSet(set.samples || [], { ...(rec.options || {}), target: set.target, protocol: set.protocol, repsCompleted: set.repsCompleted });
         for (const r of a.reps) {
           push({
-            record_id: rec.id, type: 'rehab-rep', date, name: rec.meta?.name || '', hand: rec.meta?.hand || '', index: r.index + 1, start_s: r.start, peak_kg: r.peak, mean_kg: r.mean,
+            record_id: rec.id, type: 'rehab-rep', date, name: rec.meta?.name || '', hand: (other ? set.hand : rec.meta?.hand) || '', index: r.index + 1, start_s: r.start, peak_kg: r.peak, mean_kg: r.mean,
             impulse_kgs: r.impulse, coverage_pct: r.coverage * 100, max_gap_s: r.maxGap, samples: r.samples, valid: r.valid ? 1 : 0, flags: r.flags.join(' '),
-            block_id: rec.blockId, session: (rec.sessionIndex ?? 0) + 1, set: label, target_kg: set.target, time_in_band_pct: r.timeInBand * 100, hit: r.hit ? 1 : 0,
+            block_id: rec.blockId, session: (rec.sessionIndex ?? 0) + 1, set: label, target_kg: set.target, time_in_band_pct: (r.timeInBand ?? r.timeAtTarget) * 100, hit: r.hit ? 1 : 0,
             pain: set.pain, sharp_pain: set.sharp ? 1 : 0,
           });
         }

@@ -135,7 +135,8 @@ This is not medical advice or a diagnosis. The app shows the book's safety notes
 2. **Target**: set on the block page with a stepper, suggested by the progression below and adjustable up or down.
 3. **Warm-up set**: 1 × 3 reps at **50 %** of today's target (**Inferred**, from the first grip being a warm-up, p. 118), followed by 60 s rest (**Inferred**).
 4. **Working sets**: **3 × 6 reps of 10 s pull / 5 s rest**, 3 min between sets. 10 s on / 5 s off and 6 reps per set are the beginner hangboard routine (p. 118–119); rehab uses more reps than normal training (p. 182); 18 reps sits inside the book's 15–20 range (p. 111). Injured hand only (**Inferred**). Avoid the closed crimp (p. 116) and holds that twist the fingers (p. 116–117).
-5. **After each working set**: pain 0–10. Whether all reps hit the target comes from the data. The "Sharp pain: stop" button during a set ends that set and skips the remaining sets (p. 176).
+5. **After each working set**: nothing to enter. Whether all reps hit the target comes from the data. The "Sharp pain: stop" button during a set ends that set and skips the remaining sets (p. 176). (Before 1.4.0-2 the app asked for pain 0–10 after each working set; Ross asked to remove it. Those older ratings are still used when re-deriving old sessions.)
+5a. **Uninjured hand (optional, Inferred)**: in each 3 min rest after a working set, one strength set on the other hand: **7 × 7 s pull / 3 s rest** (about 70 s), the first set of the book's intermediate and advanced hangboard routines (p. 120–122). Alternating hands with the rest shared follows the book's one-arm pattern (p. 148). The other hand gets about 1:50 before the injured hand's next set, which still gets its full 3 min. Target: `block.otherTarget`, else **60 %** (`OTHER_HAND.startPct`) of that hand's max (the block's uninjured max, else its best pull in the latest Pull session), else 10 kg; it can be changed on the rest screen. A rep counts by Max strength's pull check (`analyzeStrengthSet`: at target − 5 % for ≥ 70 % of the pull after a 1 s load-up; harder is fine; editable in Settings → Max strength). After the session (`otherHandNext`): every rep done → **+ 1 kg** (`OTHER_HAND.raise`); fewer than 50 % (`OTHER_HAND.dropPct`) → **− 1 kg**; otherwise repeat. Other-hand sets don't affect the rehab progression.
 6. **Cool-down** (shown on the result screen, not ticked): ice the finger (p. 181) and repeat the range-of-movement exercises (p. 182).
 
 The rest timer between sets can only be skipped by holding a button. The signal check, re-zero before each set, wake lock and "don't leave while running" guard are the same as the CF test.
@@ -162,18 +163,18 @@ The target can be changed either way before each session. Raising it shows a cau
 
 | Result | Next target |
 |---|---|
-| All 18 working reps hit, and max pain ≤ 2/10 (mild discomfort just past comfort is the aim, p. 182) | **+ 1 kg** (setting, 0.5–2.5 kg; the book's training step is 2.5 kg, p. 115, but rehab uses vastly reduced loads, p. 180) |
-| Pain 3–4, or reps missed | Repeat |
-| Pain ≥ 5, or any sharp pain | Drop one step, and show the warning signs |
+| All 18 working reps hit, and no sharp pain (older sessions with a rating: max pain ≤ 2/10; mild discomfort just past comfort is the aim, p. 182) | **+ 1 kg** (setting, 0.5–2.5 kg; the book's training step is 2.5 kg, p. 115, but rehab uses vastly reduced loads, p. 180) |
+| Reps missed (older sessions: or pain 3–4) | Repeat |
+| Sharp pain (older sessions: or pain ≥ 5) | Drop one step, and show the warning signs |
 | Two drops in a row | Stop message: "Pause the programme. Rest, and get the finger assessed by a sports physio or hand specialist before continuing." |
 
 Listen to your body to decide the load and when to raise it (p. 181). Going slightly too hard usually costs weeks (p. 183).
 
-A session counts toward the block if at least one rep of a working set was done, or if it ended with sharp pain or pain ≥ 5. Aborted sessions with no working reps (including a working set aborted in its countdown), and sessions interrupted by the app closing, are saved but don't count.
+A session counts toward the block if at least one rep of a working set was done, or if it ended with sharp pain (or, in older sessions, pain ≥ 5). Aborted sessions with no working reps (including a working set aborted in its countdown), and sessions interrupted by the app closing, are saved but don't count.
 
 ### End of block
 
-- Target, pain and reps per session, and the last target as a % of the uninjured hand's max when known. In the book's example, after two 4-week rounds the finger tested at about 80 % of its previous strength (p. 182). The app does not prompt a max test of the injured finger.
+- Target and reps per session, and the last target as a % of the uninjured hand's max when known. In the book's example, after two 4-week rounds the finger tested at about 80 % of its previous strength (p. 182). The app does not prompt a max test of the injured finger.
 - If progress stalls: a few weeks of moderate climbing (if safe), then another round. Severe injuries may need 3 or more rounds over several months (p. 182–183). The book's example: 3 weeks off, another 4-week round, a month of moderate climbing, then a third round; 6 months in all (p. 182).
 - Stage 5 is a return to normal training at reduced volume. Mild swelling after hard sessions is normal; keep icing and doing range-of-movement work (p. 183).
 
