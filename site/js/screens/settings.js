@@ -1,4 +1,4 @@
-import { APP_VERSION, WHC06, CF_DEFAULTS, REHAB_DEFAULTS, REHAB_INFERRED, WARMUP_DEFAULTS, WARMUP_INFERRED } from '../core.js';
+import { APP_VERSION, WHC06, CF_DEFAULTS, REHAB_DEFAULTS, REHAB_INFERRED, STRENGTH_DEFAULTS, STRENGTH_INFERRED, WARMUP_DEFAULTS, WARMUP_INFERRED } from '../core.js';
 import { source, detectSupport, now } from '../source.js';
 import { settings } from '../store.js';
 import { h, icon, segmented, stepper, toggle, toast, shareFile, force, unit, info } from '../ui.js';
@@ -33,6 +33,7 @@ export function mountSettings(view) {
       row('Force per contraction', segmented([{ label: 'Mean', value: 'mean' }, { label: 'Peak', value: 'peak' }], settings.get('metric'), set('metric')), 'Both papers use mean force. Peak reads higher.'),
       row('Correction factor', stepper(settings.get('correction'), { min: 50, max: 100, step: 5, format: (v) => `${v} %` }, set('correction')), 'CF = this % of end-test force. 100 % is the published test definition.'),
       h('button', { class: 'link-btn', onclick: () => { settings.set('endReps', CF_DEFAULTS.endReps); settings.set('metric', CF_DEFAULTS.metric); settings.set('correction', CF_DEFAULTS.correction); refresh('CF defaults restored'); } }, 'Restore research defaults')),
+    strengthGroup(refresh),
     rehabGroup(refresh),
     group('scale', 'Scale', 'Connect, browser check, debug',
       h('div', { class: 'set-actions' },
@@ -73,6 +74,26 @@ function rehabGroup(refresh) {
     REHAB_ROWS.map(([k, label, format, sub]) => row(label, stepper(o[k], { ...REHAB_INFERRED[k], format }, (v) => settings.setRehab(k, v)), sub)),
     h('button', { class: 'link-btn', onclick: () => { settings.set('rehab', {}); refresh('Rehab defaults restored'); } },
       `Restore rehab defaults (+${REHAB_DEFAULTS.step} kg, ±${REHAB_DEFAULTS.bandPct} %, +${REHAB_DEFAULTS.overshootPct} %)`));
+}
+
+// ---- Max strength (STRENGTH_INFERRED) -----------------------------------------------------------
+const STRENGTH_ROWS = [
+  ['handStep', 'Step between sets, one hand', (v) => `${v} kg`, "The book's step is 4.5 kg for two hands (p. 115). Both-hands blocks always use 4.5 kg."],
+  ['handRaise', 'Raise per session, one hand', (v) => `${v} kg`, "When every rep of a grip was done. The book's is 2.5 kg for two hands (p. 115)."],
+  ['startPct', 'First baseline, % of Pull max', (v) => `${v} %`, 'Suggested on the new block form. The book: set it by trial and error, start too light (p. 115).'],
+  ['tolPct', 'At target from', (v) => `− ${v} %`, 'Pulling over the target is fine.'],
+  ['hitPct', 'Rep counts as done', (v) => `${v} %`, 'Share of the pull spent at or above target.'],
+  ['dropPct', 'Drop if fewer reps done than', (v) => `${v} %`, 'Of the planned reps on a grip. Otherwise the target repeats.'],
+  ['switchRest', 'Shortest left-right rest', (v) => `${v} s`, 'Each hand still gets about 3 min between its own sets (p. 148).'],
+];
+function strengthGroup(refresh) {
+  const o = settings.strengthOptions();
+  return group('strength', 'Max strength', 'Info page, steps, when a rep counts',
+    row('Info page before each session', toggle(!settings.get('strengthInfoHidden'), (v) => settings.set('strengthInfoHidden', !v), 'Info page before each session'), 'Warm-up, effort and safety on one page. Always under the ⓘ button.'),
+    h('p', { class: 'set-sub wide' }, 'These are judgement calls, not numbers from the book. Each session saves the values it used.'),
+    STRENGTH_ROWS.map(([k, label, format, sub]) => row(label, stepper(o[k], { ...STRENGTH_INFERRED[k], format }, (v) => settings.setStrength(k, v)), sub)),
+    h('button', { class: 'link-btn', onclick: () => { settings.set('strength', {}); refresh('Strength defaults restored'); } },
+      `Restore strength defaults (+${STRENGTH_DEFAULTS.handStep} kg steps, ${STRENGTH_DEFAULTS.hitPct} % at target)`));
 }
 
 // ---- Debug -------------------------------------------------------------------------------------

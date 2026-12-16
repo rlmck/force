@@ -311,7 +311,7 @@ body.immersive .toast { bottom: 120px; }
 .sticky-cta .link-btn { text-align: center; }
 
 /* ---------- CF running: the phase field ---------- */
-.screen-cf[data-phase], .screen-rehab[data-phase], .screen-warmup[data-phase] { padding: 0; height: 100dvh; overflow: hidden; position: relative; display: flex; flex-direction: column; }
+.screen-cf[data-phase], .screen-rehab[data-phase], .screen-warmup[data-phase], .screen-strength[data-phase] { padding: 0; height: 100dvh; overflow: hidden; position: relative; display: flex; flex-direction: column; }
 .phase-field { --fill: 0; position: fixed; inset: 0; background: var(--surface); transition: background-color 0.25s; }
 .phase-fill { position: absolute; inset: 0; transform-origin: left center; transform: scaleX(var(--fill)); background: var(--chalk); will-change: transform; }
 .phase-word {
@@ -636,3 +636,15 @@ textarea.field { resize: vertical; min-height: 80px; font: inherit; }
 .more-details > summary { cursor: pointer; padding: 10px 0; color: var(--glacier); font-weight: 600; }
 .more-details[open] > summary { margin-bottom: 6px; }
 .today-card .target-pick { margin: 12px 0; }
+
+/* ---------- max strength ---------- */
+.mode-icon.violet, .h-kind.strength { background: rgba(180, 156, 255, 0.13); color: #b49cff; }
+.h-kind.strength { font-size: 16px; }
+.grip-list { display: grid; gap: 12px; }
+.grip-card { display: grid; gap: 10px; padding: 14px; border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--line); }
+.grip-head { display: flex; justify-content: space-between; align-items: center; }
+.grip-today { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid var(--line); }
+.grip-hand { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.next-up { margin: 4px 0 8px; }
+.progress-list { display: grid; }
+.progress-list .decision h2 { font-size: 28px; }

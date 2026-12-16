@@ -25,6 +25,7 @@ jobs:
       - run: npm test
       - run: node tools/sim-cf.mjs 1
       - run: node tools/sim-rehab.mjs 1
+      - run: node tools/sim-strength.mjs 1
 
   deploy:
     needs: test

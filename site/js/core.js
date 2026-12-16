@@ -1,7 +1,7 @@
 // Force — pure analysis functions. No DOM, no browser APIs: everything here runs in Node tests too.
 // Times are in seconds, forces in kg. Sample arrays are [[t, f], ...] sorted by t.
 
-export const APP_VERSION = '1.3.0';
+export const APP_VERSION = '1.4.0';
 export const KG_TO_N = 9.80665;
 
 // ---------------------------------------------------------------------------------------------
@@ -593,7 +593,11 @@ export function rehabSchedule(startDate, opts = {}) {
  * A planned day that has passed is 'missed' and the next session moves to today.
  */
 export function rehabPlan({ startDate, done = [], today }, opts = {}) {
-  const o = rehabOptions(opts);
+  return planSessions({ startDate, done, today }, rehabOptions(opts));
+}
+
+/** The re-planning rule behind rehabPlan, for any session count and spacing (also used by the strength block). */
+export function planSessions({ startDate, done = [], today }, o) {
   const sessions = [];
   const missed = [];
   const last = done.length ? done[done.length - 1] : null;
@@ -623,9 +627,13 @@ export function rehabPlan({ startDate, done = [], today }, opts = {}) {
 
 /** Day cells for the calendar strip: start date to the later of day 28 and the last planned session. */
 export function rehabCalendar(plan, startDate, today, opts = {}) {
-  const o = rehabOptions(opts);
+  return sessionCalendar(plan, startDate, today, rehabOptions(opts).blockDays);
+}
+
+/** Calendar cells for any plan from planSessions: start date to the later of `minDays` and the last planned session. */
+export function sessionCalendar(plan, startDate, today, minDays = 0) {
   const lastPlanned = plan.sessions[plan.sessions.length - 1]?.date || startDate;
-  const n = Math.max(o.blockDays, daysBetween(startDate, lastPlanned) + 1);
+  const n = Math.max(minDays, daysBetween(startDate, lastPlanned) + 1);
   const byDate = new Map();
   for (const s of plan.sessions) if (!byDate.has(s.date) || s.state === 'done') byDate.set(s.date, s);
   return Array.from({ length: n }, (_, k) => {
@@ -771,6 +779,202 @@ export function summarizeRehabSession(sets, opts = {}) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Max strength: the book's hangboard strength routines (The Rock Climber's Training Manual, Anderson,
+// ch. 6), run on the scale. Page numbers are the book's. Values marked Inferred are judgement calls,
+// mostly where the book's two-hand, added-weight hangs had to be adapted to a one-hand pull on a scale.
+// ---------------------------------------------------------------------------------------------
+export const STRENGTH_ROUTINES = Object.freeze({
+  // 1 set of 6 × 10 s on / 5 s off at baseline (p. 118–119)
+  beginner: Object.freeze({ label: 'Beginner', work: 10, rest: 5, sets: Object.freeze([Object.freeze({ reps: 6, steps: 0 })]), sessions: 6 }),
+  // 7 reps at baseline, then 6 reps at baseline + one step; 7 s on / 3 s off (p. 120–121)
+  intermediate: Object.freeze({ label: 'Intermediate', work: 7, rest: 3, sets: Object.freeze([Object.freeze({ reps: 7, steps: 0 }), Object.freeze({ reps: 6, steps: 1 })]), sessions: 8 }),
+  // 7, 6, 5 reps at baseline, + one step, + two steps; 7 s on / 3 s off (p. 121–122)
+  advanced: Object.freeze({ label: 'Advanced', work: 7, rest: 3, sets: Object.freeze([Object.freeze({ reps: 7, steps: 0 }), Object.freeze({ reps: 6, steps: 1 }), Object.freeze({ reps: 5, steps: 2 })]), sessions: 8 }),
+});
+export const STRENGTH_HANDS = Object.freeze({ LR: 'Left then right', B: 'Both hands' });
+
+export const STRENGTH_DEFAULTS = Object.freeze({
+  setRest: 180, // 3 min between sets and between grips (p. 118, 121, 122)
+  spacingDays: 3, // one session every 3rd day: 2 full rest days (p. 126)
+  minSessions: 5, // 5 to 10 sessions a phase (p. 127); beginners 5–7, experienced at least 8 (p. 127)
+  maxSessions: 12,
+  countdown: 5, // s before each set
+  maxGrips: 4,
+  minTarget: 1, // kg
+  bothStep: 4.5, // kg between sets with two hands: 10 lb (p. 115)
+  bothRaise: 2.5, // kg added to each set of a grip after a session with every rep done: 5 lb (p. 115)
+  // Inferred (editable in Settings)
+  handStep: 2, // kg between sets, one hand: about half the two-hand step
+  handRaise: 1, // kg raise, one hand: about half the two-hand raise
+  switchRest: 45, // s: the shortest rest between the left and right sets
+  startPct: 60, // first target as % of the latest Pull max for that hand (the book: set by trial and error, start too light, p. 115)
+  tolPct: 5, // a rep is "at target" while force ≥ target − this %
+  hitPct: 60, // a rep is done when force was at target for ≥ this % of the pull
+  dropPct: 50, // fewer than this % of reps done on a grip → drop one raise step
+});
+export const STRENGTH_INFERRED = Object.freeze({
+  handStep: { min: 1, max: 4.5, step: 0.5 },
+  handRaise: { min: 0.5, max: 2.5, step: 0.5 },
+  switchRest: { min: 30, max: 120, step: 15 },
+  startPct: { min: 40, max: 80, step: 5 },
+  tolPct: { min: 0, max: 10, step: 1 },
+  hitPct: { min: 40, max: 90, step: 10 },
+  dropPct: { min: 0, max: 80, step: 10 },
+});
+
+/** STRENGTH_DEFAULTS with the user's overrides for the Inferred values (clamped to their ranges). */
+export function strengthOptions(over = {}) {
+  const o = { ...STRENGTH_DEFAULTS };
+  for (const [k, r] of Object.entries(STRENGTH_INFERRED)) {
+    const v = Number(over?.[k]);
+    if (over?.[k] != null && Number.isFinite(v)) o[k] = Math.min(r.max, Math.max(r.min, v));
+  }
+  return o;
+}
+
+/** Step between sets and raise per session, in kg, for a hand mode ('LR' one hand at a time, 'B' both hands). */
+export function strengthSteps(hands, opts = {}) {
+  const o = strengthOptions(opts);
+  return hands === 'B' ? { step: o.bothStep, raise: o.bothRaise } : { step: o.handStep, raise: o.handRaise };
+}
+
+const roundHalf = (x) => Math.round(x * 2) / 2;
+const setDuration = (reps, work, rest) => reps * work + (reps - 1) * rest;
+
+/**
+ * The timed sets of one session, in order. grips: [{ name, targets: { L, R } or { B } }] (baseline per hand).
+ * For each grip, each set of the routine; with 'LR', left then right back to back.
+ * restAfter: 3 min with both hands. With left then right, half of what is left of 3 min once the other hand's set is
+ * taken off (at least switchRest), so each hand gets about 3 min between its own sets, as in the book's one-arm
+ * example (p. 148: 1:05 + 0:45 + 1:15).
+ */
+export function strengthPlan({ level = 'advanced', hands = 'LR', grips = [] } = {}, opts = {}) {
+  const o = strengthOptions(opts);
+  const R = STRENGTH_ROUTINES[level] || STRENGTH_ROUTINES.advanced;
+  const { step } = strengthSteps(hands, o);
+  const handList = hands === 'B' ? ['B'] : ['L', 'R'];
+  const items = [];
+  grips.forEach((g, gi) => {
+    R.sets.forEach((s, si) => {
+      for (const hand of handList) {
+        const base = Number(g.targets?.[hand]);
+        if (!(base > 0)) continue;
+        items.push({
+          grip: gi, gripName: g.name, set: si, sets: R.sets.length, hand, reps: s.reps,
+          target: Math.max(o.minTarget, roundHalf(base + s.steps * step)),
+          protocol: { reps: s.reps, work: R.work, rest: R.rest },
+        });
+      }
+    });
+  });
+  items.forEach((it, i) => {
+    const next = items[i + 1];
+    if (!next) return (it.restAfter = 0);
+    const dur = setDuration(next.reps, next.protocol.work, next.protocol.rest);
+    it.restAfter = hands === 'B' ? o.setRest : Math.max(o.switchRest, Math.round((o.setRest - dur) / 2 / 5) * 5);
+  });
+  return items;
+}
+
+/** Rough length of a session in seconds (sets, rests and countdowns). */
+export function strengthSessionLength(plan, opts = {}) {
+  const o = strengthOptions(opts);
+  return plan.reduce((t, it) => t + o.countdown + setDuration(it.reps, it.protocol.work, it.protocol.rest) + it.restAfter, 0);
+}
+
+/** First baseline for a grip and hand: startPct (Inferred) of the latest Pull max, rounded down to 0.5 kg. */
+export function strengthStart(max, opts = {}) {
+  const o = strengthOptions(opts);
+  if (!(max > 0)) return null;
+  return Math.max(o.minTarget, floorHalf((max * o.startPct) / 100));
+}
+
+/** Band for the gauge: at target from target − tolPct; the upper edge is for display only (going over is fine). */
+export function strengthBand(target, opts = {}) {
+  const o = strengthOptions(opts);
+  return { lo: target * (1 - o.tolPct / 100), hi: target * 1.1, over: Infinity };
+}
+
+/**
+ * One timed set. A rep is done when force was at or above target − tolPct for at least hitPct % of the pull window
+ * (time above, not the mean, so a slow load-in is not punished). Pulling harder than the target is fine.
+ * A patchy rep (signal gaps) is done if the median reading from 1 s into the pull is at target.
+ */
+export function analyzeStrengthSet(samples, { target, protocol, repsCompleted, ...opts } = {}) {
+  const o = strengthOptions(opts);
+  const sorted = [...samples].sort((a, b) => a[0] - b[0]);
+  const total = totalDuration(protocol);
+  const typical = typicalInterval(sorted.filter(([t]) => t >= 0 && t <= total));
+  const pairGap = Math.max(QUALITY_RULES.pairGap, typical ? typical * QUALITY_RULES.slowFactor : 0);
+  const band = strengthBand(target, o);
+  const restLimit = Math.max(1, 0.3 * target);
+  const n = Math.max(0, Math.min(protocol.reps, repsCompleted ?? protocol.reps));
+  const reps = [];
+  for (let i = 0; i < n; i++) {
+    const r = analyzeRep(sorted, i, { protocol, pairGap, restLimit });
+    const w = repWindow(i, protocol);
+    r.timeAtTarget = timeInBand(sorted, w.start, w.end, band.lo, Infinity);
+    r.hit = !r.flags.includes('no-pull') && r.timeAtTarget >= o.hitPct / 100;
+    // A signal gap is not a failed rep: with patchy data, judge by the median of the readings there are.
+    if (!r.hit && !r.valid && !r.flags.includes('no-pull')) r.hit = median(samplesIn(sorted, w.start + 1, w.end).map((x) => x[1])) >= band.lo;
+    if (!r.hit && !r.flags.includes('no-pull')) r.flags.push('low');
+    reps.push(r);
+  }
+  const hits = reps.filter((r) => r.hit).length;
+  return {
+    target, protocol, band, reps, planned: protocol.reps, completed: n, hits,
+    allHit: n === protocol.reps && hits === protocol.reps,
+    meanForce: reps.length ? mean(reps.map((r) => r.mean)) : null,
+    bestPeak: reps.length ? Math.max(...reps.map((r) => r.peak)) : null,
+    patchy: reps.filter((r) => !r.valid).length,
+    pairGap,
+  };
+}
+
+/**
+ * Next baseline per grip and hand after a session. sets: [{ grip, hand, set, repsCompleted, repsHit, protocol }],
+ * plan: the planned items, grips: [{ targets }] as used today.
+ *  - every rep of every set of that grip and hand done → raise each set (p. 115: + 2.5 kg with two hands)
+ *  - fewer than dropPct % of the planned reps done (Inferred) → drop one raise step
+ *  - otherwise, or if some sets were not started → repeat
+ * Returns [{ grip, hand, base, next, action, repsHit, planned, reason }].
+ */
+export function strengthProgress({ plan = [], sets = [], grips = [], hands = 'LR' } = {}, opts = {}) {
+  const o = strengthOptions(opts);
+  const { raise } = strengthSteps(hands, o);
+  const keys = [];
+  for (const it of plan) if (!keys.some((k) => k.grip === it.grip && k.hand === it.hand)) keys.push({ grip: it.grip, hand: it.hand });
+  return keys.map(({ grip, hand }) => {
+    const base = Number(grips[grip]?.targets?.[hand]);
+    const planned = plan.filter((it) => it.grip === grip && it.hand === hand).reduce((n, it) => n + it.reps, 0);
+    const done = sets.filter((s) => s.grip === grip && s.hand === hand);
+    const repsHit = done.reduce((n, s) => n + (s.repsHit || 0), 0);
+    const started = done.some((s) => s.repsCompleted > 0);
+    let action;
+    let next;
+    let reason;
+    if (!started) {
+      action = 'skip';
+      next = base;
+      reason = 'Not done today: same target next time.';
+    } else if (repsHit >= planned) {
+      action = 'raise';
+      next = round1(base + raise);
+      reason = `Every rep done: + ${raise} kg next time (p. 115).`;
+    } else if (repsHit < (planned * o.dropPct) / 100) {
+      action = 'drop';
+      next = Math.max(o.minTarget, round1(base - raise));
+      reason = `${repsHit} of ${planned} reps done: − ${raise} kg next time.`;
+    } else {
+      action = 'repeat';
+      next = round1(base);
+      reason = `${repsHit} of ${planned} reps done: same target next time.`;
+    }
+    return { grip, hand, base, next, action, repsHit, planned, reason };
+  });
+}
+
+// ---------------------------------------------------------------------------------------------
 // Finger warm-up (no known max needed; see METHODS.md → Warm-up). Every number here is Inferred.
 // ---------------------------------------------------------------------------------------------
 export const WARMUP_DEFAULTS = Object.freeze({
@@ -888,7 +1092,7 @@ export const CSV_HEADER = [
 ];
 
 /**
- * One row per pull, per CF rep and per rehab rep. `analyze(record)` must return analyzeCF output for CF records.
+ * One row per pull, per CF rep, per rehab rep and per strength rep (name = grip, set = grip.set, time_in_band = time at target). `analyze(record)` must return analyzeCF output for CF records.
  * Rehab rows use the protocol and band stored with each session.
  */
 export function recordsToCSV(records, analyze) {
@@ -918,6 +1122,17 @@ export function recordsToCSV(records, analyze) {
             impulse_kgs: r.impulse, coverage_pct: r.coverage * 100, max_gap_s: r.maxGap, samples: r.samples, valid: r.valid ? 1 : 0, flags: r.flags.join(' '),
             block_id: rec.blockId, session: (rec.sessionIndex ?? 0) + 1, set: label, target_kg: set.target, time_in_band_pct: r.timeInBand * 100, hit: r.hit ? 1 : 0,
             pain: set.pain, sharp_pain: set.sharp ? 1 : 0,
+          });
+        }
+      }
+    } else if (rec.type === 'strength-session') {
+      for (const set of rec.sets || []) {
+        const a = analyzeStrengthSet(set.samples || [], { ...(rec.options || {}), target: set.target, protocol: set.protocol, repsCompleted: set.repsCompleted });
+        for (const r of a.reps) {
+          push({
+            record_id: rec.id, type: 'strength-rep', date, name: set.gripName || '', hand: set.hand, index: r.index + 1, start_s: r.start, peak_kg: r.peak, mean_kg: r.mean,
+            impulse_kgs: r.impulse, coverage_pct: r.coverage * 100, max_gap_s: r.maxGap, samples: r.samples, valid: r.valid ? 1 : 0, flags: r.flags.join(' '),
+            block_id: rec.blockId, session: (rec.sessionIndex ?? 0) + 1, set: `${(set.grip ?? 0) + 1}.${(set.set ?? 0) + 1}`, target_kg: set.target, time_in_band_pct: r.timeAtTarget * 100, hit: r.hit ? 1 : 0,
           });
         }
       }

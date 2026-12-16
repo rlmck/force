@@ -2,6 +2,13 @@
 
 `APP_VERSION` (core.js) and `package.json` follow the release. `VERSION` in `site/sw.js` gets a `-n` suffix that is bumped on every deploy.
 
+## 1.4.0 (sw `force-1.4.0-1`)
+
+- New mode: **Max strength**, under Train. It runs the hangboard strength routines from *The Rock Climber's Training Manual* (p. 115–127) on the scale: Beginner (1 set of 6 × 10 s / 5 s), Intermediate (7 then 6 reps of 7 s / 3 s) or Advanced (7, 6, 5 reps), each set one step heavier, 3 min between sets.
+- A block has 1 to 4 grips with a baseline per hand, left then right back to back (or both hands), and 5 to 12 sessions one every 3rd day. The scale checks each rep; a grip that gets every rep done goes up next session (p. 115).
+- One-hand steps (+2 kg per set, +1 kg per session), the starting % of Pull max, and when a rep counts are Inferred and editable in Settings → Max strength.
+- History lists strength sessions with per-set traces; JSON and CSV export include them. `tools/sim-strength.mjs` runs a headless session (also in CI).
+
 ## 1.3.0 tidy-up (sw `force-1.3.0-2`)
 
 - Bottom bar is down to four tabs: Pull, Train, History, Settings. Train lists Finger warm-up, Critical force test and Finger rehab, and each of those screens has a "‹ Train" link back.

@@ -23,7 +23,7 @@ WH-C06 adverts ──► source.js (ForceSource) ──'sample' event──► s
 | `site/js/store.js` | `settings` (localStorage key `force.settings`) and `db` (IndexedDB) |
 | `site/js/ui.js` | `h()` DOM helper, icons, sheets and toasts, hold buttons, steppers, `Gauge`, canvas charts, `shareFile` |
 | `site/js/audio.js` | Web Audio cues. `scheduleCF(t0, protocol)` schedules pull/rest beeps for any protocol; `beep('warn')` is the overshoot tone |
-| `site/js/screens/*.js` | One module per screen: `pull`, `train` (hub for the guided modes), `warmup`, `cf`, `rehab`, `history`, `settings` (Settings also has Debug and Setup) |
+| `site/js/screens/*.js` | One module per screen: `pull`, `train` (hub for the guided modes), `warmup`, `cf`, `strength`, `rehab`, `history`, `settings` (Settings also has Debug and Setup) |
 | `site/sw.js` | Service worker. Network first (2.5 s timeout), cache fallback. `SHELL` list and `VERSION` |
 | `tools/` | `serve.mjs` (local server), `sim-cf.mjs`, `sim-rehab.mjs` and `sim-warmup.mjs` (headless runs, also used in tests and CI), `make-icons.mjs` |
 | `test/` | `node:test` suites for `core.js` and the simulator |
@@ -38,11 +38,12 @@ Hash routes, `#name/arg`. `route()` in `app.js` maps `name` to a `mount(view, ar
 | `#warmup` | Finger warm-up: setup, run and result (module state, nothing saved) |
 | `#pull` (default) | Pull max test. The bottom bar has four tabs: Pull, Train, History, Settings |
 | `#cf` | CF test setup, run and result |
+| `#strength`, `#strength/new`, `#strength/<blockId>`, `#strength/run` | Max strength home, new block form, block page, session runner |
 | `#rehab`, `#rehab/new`, `#rehab/<blockId>`, `#rehab/run` | Rehab home, new block form, block page, session runner |
-| `#history`, `#result/<id>`, `#session/<id>`, `#rehab-session/<id>` | History list and detail views |
+| `#history`, `#result/<id>`, `#session/<id>`, `#rehab-session/<id>`, `#strength-session/<id>` | History list and detail views |
 | `#settings`, `#debug`, `#setup` | Settings, packet debug view, browser check |
 
-While `warmupRunning()`, `cfRunning()` or `rehabRunning()` is true, the router sends every other hash back to the running screen.
+While `warmupRunning()`, `cfRunning()`, `strengthRunning()` or `rehabRunning()` is true, the router sends every other hash back to the running screen.
 
 The rehab runner (`#rehab/run`) is a small state machine in module state `run`: `info → preflight → set ⇄ between → result` (`info` is skipped when `rehabInfoHidden` is set; the target is chosen on the block page). `run.locked` becomes true when the first timed set starts (that's when the session record is created) and false once it is saved.
 
@@ -54,7 +55,7 @@ The rehab runner (`#rehab/run`) is a small state machine in module state `run`: 
 - Events: `sample` (`detail = { t, raw, f, hex, parsed, dup }`, `f` is tared kg), `status`, `tare`.
 - `source.value`: latest tared kg. `source.zero()`: software tare from the last ~0.6 s.
 - `source.signal()`: `none | waiting | live | stale (> 1 s) | lost (> 3 s)`. `source.stats(windowS)`: rate, jitter, gaps, steady seconds.
-- Simulator hooks: `simStartCF(t0)`, `simStartSet(t0, protocol, target)`, `simStartWarmup(t0, protocol, efforts)`, `simStopCF()`, `simQuiet(on)`.
+- Simulator hooks: `simStartCF(t0)`, `simStartSet(t0, protocol, target)`, `simStartWarmup(t0, protocol, efforts)`, `simStartStrength(t0, protocol, target, topSet)`, `simStopCF()`, `simQuiet(on)`.
 - The simulator is a developer tool, not in Settings. Open the app with `?sim=1` to turn it on and `?sim=0` to turn it off (it persists in `settings.simulator`). While it is on, tapping the scale chip offers to turn it off.
 - `now()` is `performance.now() / 1000`. All test timelines use it.
 
@@ -69,6 +70,8 @@ Database `force` v1, one object store `records` (keyPath `id`, index `createdAt`
 | `pulls` | `pulls-` | `pulls: [{ hand, name, peak, start, duration, at, samples }]`, `source`, `settings` |
 | `cf` | `cf-` | `status` (`running → complete / aborted / interrupted`), `meta {name, hand, bodyweight, notes}`, `protocol`, `analysis` (CF options used), `settings`, `tare`, `samples`, `repsCompleted`, `events` |
 | `rehab-block` | `rehab-` | `status` (`active / stopped / complete`), `meta {name, hand, finger, grip, restWeeks, baseline, healthyMax, startDate}`, `start`, `nextTarget`, `drops`, `log: [{ sessionId, index, date, target, repsHit, planned, maxPain, sharp, action, next, reason }]`, `lastDecision`, `previousBlockId`, `events` |
+| `strength-block` | `strength-` | `status` (`active / complete`), `meta {level, hands ('LR' or 'B'), sessions, startDate, grips: [{ name, targets {L,R} or {B} (next baseline), start (first baseline) }]}`, `log: [{ sessionId, index, date, grips: [{ grip, hand, base, next, action, repsHit, planned, reason }] }]`, `previousBlockId`, `events` |
+| `strength-session` | `strengths-` | `blockId`, `sessionIndex`, `date`, `status` (`running → complete / aborted / interrupted`), `level`, `hands`, `grips` (baselines used), `suggested`, `plan` (from `strengthPlan`), `options`, `sets: [{ grip, gripName, set, hand, target, protocol, samples, repsCompleted, status, repsHit, allHit, events }]`, `result {counts, progress}` |
 | `rehab-session` | `rehabs-` | `blockId`, `sessionIndex`, `date`, `status` (`running → complete / aborted / stopped / interrupted`), `target`, `suggested`, `options` (rehab options used), `check`, `warmup`, `cooldown` (null since 1.2.0; older records hold the old checklist answers), `sets: [{ kind, target, protocol, samples, repsCompleted, status, pain, sharp, allHit, allHitAuto, repsHit, repsHitAuto, overshootReps, events }]`, `result` |
 
 Things to keep in mind:
@@ -81,7 +84,7 @@ Things to keep in mind:
 
 ## Settings (localStorage)
 
-`force.settings` holds `units` (`kg | N`), `pullThreshold`, `endReps`, `correction`, `metric`, `sound`, `vibration`, `simulator`, `setupSeen`, `rehabInfoHidden`, `rehab` (overrides for the Inferred rehab values), `warmupGrip` and `warmup` (pull and rest length overrides). Settings groups them by mode in collapsible sections (only General starts open): General, Warm-up, Pull, Critical force, Rehab, Scale. Use `settings.analysisOptions()` for CF and `settings.rehabOptions()` for rehab; the latter clamps through `rehabOptions()` in `core.js`. CF and rehab records save the options they were analysed with.
+`force.settings` holds `units` (`kg | N`), `pullThreshold`, `endReps`, `correction`, `metric`, `sound`, `vibration`, `simulator`, `setupSeen`, `rehabInfoHidden`, `rehab` (overrides for the Inferred rehab values), `strengthInfoHidden`, `strength` (overrides for `STRENGTH_INFERRED`), `warmupGrip` and `warmup` (pull and rest length overrides). Settings groups them by mode in collapsible sections (only General starts open): General, Warm-up, Pull, Critical force, Max strength, Rehab, Scale. Use `settings.analysisOptions()` for CF and `settings.rehabOptions()` for rehab; the latter clamps through `rehabOptions()` in `core.js`. CF and rehab records save the options they were analysed with.
 
 ## Analysis entry points (`core.js`)
 
@@ -90,6 +93,7 @@ Things to keep in mind:
 - Integration on irregular samples: `trapz`, `integrateAbove`, `valueAt`, `timeInBand` (all exact for piecewise-linear F).
 - Pull: `createPullDetector`, `asymmetry`.
 - CF: `CF_PROTOCOL`, `CF_DEFAULTS`, `repWindow`, `phaseAt`, `analyzeRep`, `analyzeCF`, `cfDefinition`.
+- Max strength: `STRENGTH_ROUTINES`, `STRENGTH_HANDS`, `STRENGTH_DEFAULTS`, `STRENGTH_INFERRED`, `strengthOptions`, `strengthSteps`, `strengthPlan`, `strengthSessionLength`, `strengthStart`, `strengthBand`, `analyzeStrengthSet`, `strengthProgress`. The schedule uses `planSessions` and `sessionCalendar`, the general forms of `rehabPlan` and `rehabCalendar`.
 - Rehab: `REHAB_DEFAULTS`, `REHAB_INFERRED`, `rehabOptions`, `rehabSchedule`, `rehabPlan`, `rehabCalendar`, `startingTarget`, `nextTarget`, `rehabBand`, `analyzeRehabSet`, `summarizeRehabSession`, date helpers `localISO`, `addDays`, `daysBetween` (calendar days as `YYYY-MM-DD`, DST-safe).
 - Warm-up: `WARMUP_DEFAULTS`, `WARMUP_INFERRED`, `WARMUP_GRIPS`, `warmupOptions`, `effortWord`, `warmupEstimates`, `warmupTarget`, `warmupBand`, `analyzeWarmup`.
 - Export: `CSV_HEADER`, `recordsToCSV(records, analyze)`.

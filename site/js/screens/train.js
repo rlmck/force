@@ -5,6 +5,7 @@ import { h, icon } from '../ui.js';
 const MODES = [
   { href: '#warmup', icon: 'warmup', title: 'Finger warm-up', sub: '7 short pulls from easy to strong. No known max needed.', tone: 'amber' },
   { href: '#cf', icon: 'cf', title: 'Critical force test', sub: '4 minutes of 7 s pulls, 3 s rest. Measures endurance.', tone: 'glacier' },
+  { href: '#strength', icon: 'strength', title: 'Max strength', sub: 'Hangboard strength routines from the book, every 3rd day.', tone: 'violet' },
   { href: '#rehab', icon: 'rehab', title: 'Finger rehab', sub: '4-week pulley rehab block, guided by the scale.', tone: 'ok' },
 ];
 

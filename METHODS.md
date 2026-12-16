@@ -74,6 +74,60 @@ F is treated as piecewise linear between the real, irregular timestamps. Segment
 - **Incomplete or aborted**: fewer than 24 reps.
 - **No pull** on a rep, or **patchy signal**.
 
+## Max strength
+
+The Max strength mode runs the hangboard strength routines in *The Rock Climber's Training Manual* (Anderson, ch. 6) on the scale. Page numbers are the book's, as summarised in Ross's climbing wiki. Rows marked **Inferred** are judgement calls, mostly where the book's two-hand hangs with added weight had to be adapted to pulling on a scale. They live in `STRENGTH_DEFAULTS`, can be changed in Settings → Max strength (`STRENGTH_INFERRED`), and each session saves the values it used.
+
+### Routines
+
+| Routine | Sets per grip | Reps | Pull / rest | Load per set | Source |
+|---|---|---|---|---|---|
+| Beginner | 1 | 6 | 10 s / 5 s | baseline | p. 118–119 |
+| Intermediate | 2 | 7, 6 | 7 s / 3 s | baseline, + 1 step | p. 120–121 |
+| Advanced | 3 | 7, 6, 5 | 7 s / 3 s | baseline, + 1 step, + 2 steps | p. 121–122 |
+
+- 3 min between sets and between grips (p. 118, 121, 122). All sets of one grip before the next (p. 121).
+- Who each is for: beginner is new to hangboarding (p. 118); intermediate has a year of focused training or climbs 5.12 (p. 121); advanced has 2+ years of hangboarding or climbs 5.13 (p. 121). Shown on the form, not enforced.
+- Baseline is the first set's target. In the book it is the load at which you fail at the end of the last set (p. 121), set by trial and error per grip, starting too light (p. 115).
+- Max-recruitment (5 s / 5 s, p. 148–149) is a power-phase routine and is not included.
+
+### Hands, steps and grips
+
+| Rule | Value | Source |
+|---|---|---|
+| Both hands: step between sets | **4.5 kg** | p. 115 (10 lb) |
+| Both hands: raise per session | **2.5 kg** | p. 115 (5 lb) |
+| One hand at a time: left then right back to back | Each set is done left, then right | **Inferred**. The book only has one-arm hangs in max-recruitment (p. 148) |
+| One hand: step between sets | **2 kg** (1–4.5) | **Inferred**: about half the two-hand step, as in the book's one-arm loads (p. 148) |
+| One hand: raise per session | **1 kg** (0.5–2.5) | **Inferred**: about half the two-hand raise |
+| Rest between left and right | Half of (3 min − the next set's length), at least **45 s** (30–120) | Arithmetic from the book's one-arm example, where each hand gets about 3 min between its own sets (p. 148: 1:05 + 0:45 + 1:15) |
+| Grips per block | 1 to 4, each with its own baseline per hand | Book: 8–10 / 5–6 / 6–7 grips (p. 115–116). The cap is **Inferred**, for session length on one scale |
+
+Targets are rounded to 0.5 kg.
+
+### Live guidance and per-rep check
+
+- The gauge shows the target. Going over it is fine; there is no overshoot tone.
+- "At target" means force ≥ target − **5 %** (**Inferred**, 0–10 %).
+- A rep is **done** when force was at target for ≥ **60 %** of the pull window (**Inferred**, 40–90 %), measured with `timeInBand` (time, not the mean, so a smooth load-in, p. 115, is not punished). A patchy rep (signal gaps, see Data quality) is done if the median reading from 1 s into the pull is at target, so a gap is not a failed rep.
+- Each rep also goes through `analyzeRep` for peak, mean, coverage and gaps, as in the CF test.
+- Between sets the app shows the book's effort guide: set 1 about 80 %, set 2 hard at the end, set 3 full effort with the last 2 reps in doubt (p. 118).
+
+### Schedule and progression
+
+| Rule | Value | Source |
+|---|---|---|
+| Spacing | One session every 3rd day (2 full rest days) | p. 126 |
+| Sessions per block | 5–12, default 6 (beginner) or 8 | 5–10 a phase; 5–7 for less-trained, at least 8 for experienced climbers (p. 127) |
+| Every rep of every set of a grip done (per hand) | **Raise** each set of that grip by the raise above | p. 115 |
+| Fewer than **50 %** of the planned reps done on a grip | **Drop** one raise step | **Inferred** (0–80 %). The book: adjust the load so each session reaches the same effort (p. 118) |
+| Otherwise | **Repeat** | |
+| Grip or hand not started (session ended early) | Same target | |
+| First baseline suggestion | **60 %** of the best Pull of that hand in the last 30 days, rounded down to 0.5 kg | **Inferred** (40–80 %). The book: trial and error, start too light (p. 115) |
+| Next block | Starts from the first block's starting baselines | Go back to near baseline at the start of each strength phase (p. 115) |
+
+Missed days re-plan the rest of the block from today, as in rehab (`planSessions`). A session counts if at least one rep was done. The baselines can be changed on the block page before each session.
+
 ## Rehab
 
 The Rehab tab runs stage 4 ("progressive rehab") of the five-stage rehab in *The Rock Climber's Training Manual* (Anderson). Page numbers are the book's. Rows marked **Inferred** are judgement calls, not from the book; they can be changed in Settings → Rehab, and each session saves the values it used. Every number is in the frozen `REHAB_DEFAULTS` object in `core.js`.

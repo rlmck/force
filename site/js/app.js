@@ -9,6 +9,7 @@ import { mountRehab, mountRehabSession, rehabRunning, recoverRehab } from './scr
 import { mountHistory, mountResult, mountSession } from './screens/history.js';
 import { mountSettings, mountDebug, mountSetup } from './screens/settings.js';
 import { mountTrain } from './screens/train.js';
+import { mountStrength, mountStrengthSession, strengthRunning, recoverStrength } from './screens/strength.js';
 
 const main = document.getElementById('main');
 const tabbar = document.getElementById('tabbar');
@@ -115,6 +116,11 @@ function route() {
     toast('Rehab session running. Finish it, or hold Abort to stop.');
     return;
   }
+  if (strengthRunning() && !(name === 'strength' && arg === 'run')) {
+    history.replaceState(null, '', '#strength/run');
+    toast('Strength session running. Finish it, or hold Stop to end the set.');
+    return;
+  }
   if (current === location.hash && cleanup) return;
   current = location.hash;
   cleanup?.();
@@ -122,9 +128,9 @@ function route() {
   main.replaceChildren();
   main.scrollTop = 0;
   window.scrollTo(0, 0);
-  const tab = { warmup: 'train', cf: 'train', rehab: 'train', result: 'history', session: 'history', 'rehab-session': 'history', debug: 'settings', setup: 'settings' }[name] || name;
+  const tab = { warmup: 'train', cf: 'train', rehab: 'train', strength: 'train', result: 'history', session: 'history', 'rehab-session': 'history', 'strength-session': 'history', debug: 'settings', setup: 'settings' }[name] || name;
   tabbar.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t.dataset.tab === tab));
-  const screens = { train: mountTrain, warmup: mountWarmup, pull: mountPull, cf: mountCF, rehab: mountRehab, 'rehab-session': mountRehabSession, history: mountHistory, settings: mountSettings, result: mountResult, session: mountSession, debug: mountDebug, setup: mountSetup };
+  const screens = { train: mountTrain, warmup: mountWarmup, pull: mountPull, cf: mountCF, rehab: mountRehab, 'rehab-session': mountRehabSession, strength: mountStrength, 'strength-session': mountStrengthSession, history: mountHistory, settings: mountSettings, result: mountResult, session: mountSession, debug: mountDebug, setup: mountSetup };
   const mount = screens[name] || mountPull;
   const view = h('section', { class: `screen screen-${name}` });
   main.append(view);
@@ -149,6 +155,7 @@ async function boot() {
   renderChip();
   await recoverInterrupted();
   await recoverRehab();
+  await recoverStrength();
 
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
     navigator.serviceWorker.register('./sw.js').catch(() => {});

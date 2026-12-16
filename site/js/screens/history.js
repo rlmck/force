@@ -26,7 +26,7 @@ export function mountHistory(view) {
       if (!Array.isArray(recs)) throw new Error('No records in this file.');
       let n = 0;
       for (const r of recs) {
-        if (!r?.id || !['cf', 'pulls', 'rehab-block', 'rehab-session'].includes(r.type)) continue;
+        if (!r?.id || !['cf', 'pulls', 'rehab-block', 'rehab-session', 'strength-block', 'strength-session'].includes(r.type)) continue;
         await db.put(r);
         n++;
       }
@@ -49,9 +49,9 @@ export function mountHistory(view) {
   );
 
   async function render() {
-    const recs = (await db.all()).filter((r) => r.type !== 'rehab-block'); // blocks live on the Rehab tab
+    const recs = (await db.all()).filter((r) => r.type !== 'rehab-block' && r.type !== 'strength-block'); // blocks live on their own screens
     if (!recs.length) {
-      list.replaceChildren(h('div', { class: 'empty-state' }, h('p', {}, 'Nothing saved yet.'), h('p', { class: 'muted' }, 'Pulls, CF tests and rehab sessions are saved on this phone as you go.'), h('a', { class: 'btn primary', href: '#pull' }, 'Start pulling')));
+      list.replaceChildren(h('div', { class: 'empty-state' }, h('p', {}, 'Nothing saved yet.'), h('p', { class: 'muted' }, 'Pulls, CF tests, strength and rehab sessions are saved on this phone as you go.'), h('a', { class: 'btn primary', href: '#pull' }, 'Start pulling')));
       return;
     }
     let lastDay = '';
@@ -62,7 +62,7 @@ export function mountHistory(view) {
         items.push(h('h3', { class: 'day' }, day));
         lastDay = day;
       }
-      items.push(r.type === 'cf' ? cfItem(r) : r.type === 'rehab-session' ? rehabItem(r) : pullsItem(r));
+      items.push(r.type === 'cf' ? cfItem(r) : r.type === 'rehab-session' ? rehabItem(r) : r.type === 'strength-session' ? strengthItem(r) : pullsItem(r));
     }
     list.replaceChildren(...items);
   }
@@ -95,6 +95,21 @@ function rehabItem(r) {
       h('span', { class: 'muted small' }, res?.maxPain != null ? `pain ${res.maxPain}/10` : 'target')));
 }
 
+function strengthItem(r) {
+  const time = new Date(r.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const hit = (r.sets || []).reduce((n, s) => n + (s.repsHit || 0), 0);
+  const planned = (r.plan || []).reduce((n, it) => n + it.reps, 0);
+  const statusTag = r.status === 'complete' ? null
+    : h('span', { class: 'tag warn' }, { aborted: 'Ended early', running: 'In progress', interrupted: 'Interrupted' }[r.status] || r.status);
+  const level = { beginner: 'Beginner', intermediate: 'Intermediate', advanced: 'Advanced' }[r.level] || '';
+  return h('a', { class: 'h-item', href: `#strength-session/${r.id}` },
+    h('div', { class: 'h-kind strength' }, 'Str'),
+    h('div', { class: 'h-main' },
+      h('div', { class: 'h-title' }, `${level} strength`, statusTag),
+      h('div', { class: 'h-sub' }, [time, `session ${(r.sessionIndex ?? 0) + 1}`, (r.grips || []).map((g) => g.name).join(', ')].filter(Boolean).join(', '))),
+    h('div', { class: 'h-value' }, h('span', {}, `${hit}/${planned}`), h('span', { class: 'muted small' }, 'reps')));
+}
+
 function pullsItem(r) {
   const names = [...new Set(r.pulls.map((p) => p.name || 'Unnamed'))];
   const best = Math.max(...r.pulls.map((p) => p.peak));
@@ -119,7 +134,7 @@ async function deleteRecord(r) {
 export function mountSession(view, id) {
   db.get(id).then((r) => {
     if (!r) return view.append(h('p', { class: 'empty' }, 'This record no longer exists.'));
-    if (r.type !== 'pulls') return (location.hash = r.type === 'rehab-session' ? `#rehab-session/${id}` : `#result/${id}`);
+    if (r.type !== 'pulls') return (location.hash = r.type === 'rehab-session' ? `#rehab-session/${id}` : r.type === 'strength-session' ? `#strength-session/${id}` : `#result/${id}`);
     const max = Math.max(...r.pulls.map((p) => p.peak));
     const byName = new Map();
     for (const p of r.pulls) {
@@ -167,6 +182,7 @@ export function mountResult(view, id) {
   db.get(id).then((r) => {
     if (!r) return view.append(h('p', { class: 'empty' }, 'This record no longer exists.'));
     if (r.type === 'rehab-session') return (location.hash = `#rehab-session/${id}`);
+    if (r.type === 'strength-session') return (location.hash = `#strength-session/${id}`);
     if (r.type !== 'cf') return (location.hash = `#session/${id}`);
     const body = h('div');
     view.append(body);
