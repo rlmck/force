@@ -105,7 +105,7 @@ main {
 .tabbar {
   position: fixed; inset: auto 0 0 0; z-index: 20;
   height: var(--bottom); padding-bottom: env(safe-area-inset-bottom);
-  display: grid; grid-template-columns: repeat(6, 1fr);
+  display: grid; grid-template-columns: repeat(4, 1fr);
   background: rgba(18, 19, 21, 0.94);
   backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
   border-top: 1px solid var(--line);
@@ -235,7 +235,11 @@ body.immersive .toast { bottom: 120px; }
 .big-unit { font: 600 20px/1 var(--font-display); color: var(--muted); margin-top: 4px; letter-spacing: 0.04em; }
 
 /* ---------- pull ---------- */
-.pull-stage { position: relative; width: min(100%, 380px); margin: 0 auto; }
+.screen-pull { padding-top: 0; }
+/* The gauge shrinks with the screen height so gauge, hand toggle, Reset and hint fit without scrolling.
+   400px ≈ top bar + tab bar + controls + padding. The session log sits below the fold. */
+.pull-stage { position: relative; width: min(100%, 380px, max(220px, calc(100dvh - 400px))); margin: 0 auto; }
+.context-banner ~ .pull-stage { width: min(100%, 380px, max(200px, calc(100dvh - 470px))); }
 .peak-box {
   position: absolute; left: 50%; bottom: 2%; transform: translateX(-50%);
   display: flex; align-items: baseline; gap: 6px; padding: 8px 16px; border-radius: 999px;
@@ -244,7 +248,7 @@ body.immersive .toast { bottom: 120px; }
 .peak-label { font-size: 13px; color: var(--muted); font-weight: 500; }
 .peak-num { font: 700 30px/1 var(--font-display); font-variant-numeric: tabular-nums; }
 .peak-unit { font: 600 15px/1 var(--font-display); color: var(--muted); }
-.pull-controls { display: grid; gap: 12px; margin-top: 18px; }
+.pull-controls { display: grid; gap: 10px; margin-top: 12px; }
 .btn.reset { min-height: 68px; font: 700 26px/1 var(--font-display); letter-spacing: 0.02em; border-radius: var(--r-lg); }
 .btn.reset.flash { animation: flash 0.5s ease; }
 @keyframes flash { 0% { box-shadow: 0 0 0 0 rgba(255, 178, 30, 0.6); } 100% { box-shadow: 0 0 0 18px rgba(255, 178, 30, 0); } }
@@ -353,7 +357,8 @@ body.immersive .toast { bottom: 120px; }
 .run-panel .gauge { width: min(56vw, 34vh); justify-self: center; }
 .run-panel .big-num { font-size: min(15vw, 9vh); }
 .run-panel .big-unit { font-size: 15px; }
-.run-stats { display: grid; gap: 12px; padding-right: 4px; }
+/* Fixed width, and room for two lines of state text, so cues like "Pull a little harder" never resize the panel or shift the gauge. */
+.run-stats { display: grid; gap: 12px; padding-right: 4px; width: 118px; }
 .run-stats div { display: grid; }
 .run-stats span { font-size: 12px; color: var(--muted); }
 .run-stats b { font: 700 28px/1 var(--font-display); font-variant-numeric: tabular-nums; }
@@ -436,8 +441,31 @@ body.immersive .toast { bottom: 120px; }
 .rep-table tr.bad td { color: var(--danger); }
 
 /* ---------- settings ---------- */
-.set-group { margin-bottom: 26px; }
-.set-group h2 { font: 600 15px/1 var(--font-body); color: var(--muted); margin: 0 0 4px; }
+.set-group { margin-bottom: 10px; border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--line); }
+.set-group > summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 64px; padding: 12px 16px; cursor: pointer; list-style: none; }
+.set-group > summary::-webkit-details-marker { display: none; }
+.set-group > summary > svg { color: var(--muted); flex: none; transition: transform 0.2s; }
+.set-group[open] > summary > svg { transform: rotate(90deg); }
+.set-group-title { display: grid; gap: 2px; }
+.set-group-title b { font: 600 22px/1.1 var(--font-display); }
+.set-group-title small { font-size: 13px; color: var(--muted); }
+.set-group-body { padding: 0 16px 8px; border-top: 1px solid var(--line); }
+.set-group-body > .set-row:last-child, .set-group-body > .set-actions:last-child { border-bottom: 0; }
+.about { margin-top: 18px; }
+.set-group-body .segmented, .set-group-body .stepper { background: var(--bg); }
+
+/* ---------- train hub ---------- */
+.mode-list { display: grid; gap: 10px; }
+.mode-card { display: grid; grid-template-columns: 52px 1fr auto; gap: 14px; align-items: center; min-height: 84px; padding: 14px 16px; border-radius: var(--r-lg); background: var(--surface); border: 1px solid var(--line); text-decoration: none; transition: transform 0.12s ease; }
+.mode-card:active { transform: scale(0.98); background: var(--surface-2); }
+.mode-card > svg { color: var(--muted); }
+.mode-icon { width: 52px; height: 52px; border-radius: 14px; display: grid; place-items: center; }
+.mode-icon.amber { background: var(--amber-deep); color: var(--amber); }
+.mode-icon.glacier { background: var(--glacier-deep); color: var(--glacier); }
+.mode-icon.ok { background: rgba(98, 214, 158, 0.12); color: var(--ok); }
+.mode-text { display: grid; gap: 3px; }
+.mode-text b { font: 600 24px/1.05 var(--font-display); }
+.mode-text small { font-size: 14px; color: var(--muted); }
 .set-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 0; border-bottom: 1px solid var(--line); text-decoration: none; }
 .set-row .segmented { flex: none; min-width: 168px; }
 .set-label { font-weight: 500; }
@@ -564,8 +592,8 @@ textarea.field { resize: vertical; min-height: 80px; font: inherit; }
 .rest-clock.ready { font-size: 40px; color: var(--ok); }
 
 .set-label-run { font: 700 22px/1 var(--font-display); color: var(--chalk); }
-.run-cue { position: relative; z-index: 2; margin: 12px 14px 0; padding: 10px 14px; border-radius: var(--r-md); background: rgba(14, 15, 16, 0.86); text-align: center; font-weight: 600; }
-.band-state { font-size: 22px !important; }
+.run-cue { position: relative; z-index: 2; margin: 12px 14px 0; padding: 10px 14px; min-height: calc(2.9em + 20px); display: grid; place-items: center; border-radius: var(--r-md); background: rgba(14, 15, 16, 0.86); text-align: center; font-weight: 600; }
+.band-state { font-size: 22px !important; line-height: 1.05 !important; min-height: 2.1em; overflow-wrap: anywhere; }
 .band-state.in { color: var(--ok); }
 .band-state.low { color: var(--chalk); }
 .band-state.high { color: var(--amber); }

@@ -5,28 +5,36 @@ import { h, icon, segmented, stepper, toggle, toast, shareFile, force, unit, inf
 import { connectScale } from '../app.js';
 
 const row = (label, control, sub) => h('div', { class: 'set-row' }, h('div', { class: 'set-text' }, h('div', { class: 'set-label' }, label), sub ? h('div', { class: 'set-sub' }, sub) : null), control);
+// Collapsible groups. Only General starts open; the open set lasts for the visit so "Restore defaults" re-renders keep it.
+const openGroups = new Set(['general']);
+const group = (id, title, summary, ...rows) => {
+  const el = h('details', { class: 'set-group', open: openGroups.has(id) },
+    h('summary', {}, h('span', { class: 'set-group-title' }, h('b', {}, title), h('small', {}, summary)), icon('chevron', 20)),
+    h('div', { class: 'set-group-body' }, ...rows));
+  el.addEventListener('toggle', () => (el.open ? openGroups.add(id) : openGroups.delete(id)));
+  return el;
+};
 const linkRow = (label, href, sub) => h('a', { class: 'set-row link', href }, h('div', { class: 'set-text' }, h('div', { class: 'set-label' }, label), sub ? h('div', { class: 'set-sub' }, sub) : null), icon('chevron', 20));
 
 export function mountSettings(view) {
   const set = (k) => (v) => settings.set(k, v);
   const refresh = (msg) => { view.replaceChildren(); mountSettings(view); toast(msg); };
-  const group = (title, ...rows) => h('section', { class: 'set-group' }, h('h2', {}, title), ...rows);
   view.append(
     h('header', { class: 'screen-head' }, h('h1', {}, 'Settings')),
-    group('General',
+    group('general', 'General', 'Units, sounds, vibration',
       row('Units', segmented([{ label: 'kg', value: 'kg' }, { label: 'newtons', value: 'N' }], settings.get('units'), set('units'))),
       row('Sounds', toggle(settings.get('sound'), set('sound'), 'Sounds'), 'Beeps for pull and rest.'),
       row('Vibration', toggle(settings.get('vibration'), set('vibration'), 'Vibration'), navigator.vibrate ? null : 'Not supported on this device')),
     warmupGroup(refresh),
-    group('Pull',
+    group('pull', 'Pull', 'When a pull is logged',
       row('Pull threshold', stepper(settings.get('pullThreshold'), { min: 2, max: 40, step: 1, format: (v) => `${v} kg` }, set('pullThreshold')), 'A pull is logged when force passes this and drops back near zero.')),
-    group('Critical Force',
+    group('cf', 'Critical force', 'How CF is worked out',
       row('End reps averaged', stepper(settings.get('endReps'), { min: 3, max: 12, step: 1, format: (v) => `last ${v}` }, set('endReps')), `Giles et al. (2021) use the last ${CF_DEFAULTS.endReps} (the final minute). Baláš et al. (2024) use the last 3.`),
       row('Force per contraction', segmented([{ label: 'Mean', value: 'mean' }, { label: 'Peak', value: 'peak' }], settings.get('metric'), set('metric')), 'Both papers use mean force. Peak reads higher.'),
       row('Correction factor', stepper(settings.get('correction'), { min: 50, max: 100, step: 5, format: (v) => `${v} %` }, set('correction')), 'CF = this % of end-test force. 100 % is the published test definition.'),
       h('button', { class: 'link-btn', onclick: () => { settings.set('endReps', CF_DEFAULTS.endReps); settings.set('metric', CF_DEFAULTS.metric); settings.set('correction', CF_DEFAULTS.correction); refresh('CF defaults restored'); } }, 'Restore research defaults')),
     rehabGroup(refresh),
-    group('Scale',
+    group('scale', 'Scale', 'Connect, browser check, debug',
       h('div', { class: 'set-actions' },
         h('button', { class: 'btn ghost', onclick: () => connectScale({ acceptAll: false }) }, icon('bt', 18), 'Connect scale'),
         h('button', { class: 'btn ghost', onclick: () => connectScale({ acceptAll: true }) }, 'Pick from all devices')),
@@ -39,7 +47,7 @@ export function mountSettings(view) {
 // ---- Warm-up (WARMUP_INFERRED) -------------------------------------------------------------------
 function warmupGroup(refresh) {
   const o = settings.warmupOptions();
-  return h('section', { class: 'set-group' }, h('h2', {}, 'Warm-up'),
+  return group('warmup', 'Warm-up', 'Pull and rest length',
     row('Pull length', stepper(o.work, { ...WARMUP_INFERRED.work, format: (v) => `${v} s` }, (v) => settings.setWarmup('work', v)), 'Short pulls, loaded smoothly.'),
     row('Rest between pulls', stepper(o.rest, { ...WARMUP_INFERRED.rest, format: (v) => `${v} s` }, (v) => settings.setWarmup('rest', v)), null),
     h('button', { class: 'link-btn', onclick: () => { settings.set('warmup', {}); refresh('Warm-up defaults restored'); } }, `Restore warm-up defaults (${WARMUP_DEFAULTS.work} s on, ${WARMUP_DEFAULTS.rest} s rest)`));
@@ -59,7 +67,7 @@ const REHAB_ROWS = [
 ];
 function rehabGroup(refresh) {
   const o = settings.rehabOptions();
-  return h('section', { class: 'set-group' }, h('h2', {}, 'Rehab'),
+  return group('rehab', 'Rehab', 'Info page, targets, band, pain rules',
     row('Info page before each session', toggle(!settings.get('rehabInfoHidden'), (v) => settings.set('rehabInfoHidden', !v), 'Info page before each session'), 'Safety, warm-up and cool-down on one page. Always under the ⓘ button.'),
     h('p', { class: 'set-sub wide' }, 'These are judgement calls, not numbers from the book. Each session saves the values it used.'),
     REHAB_ROWS.map(([k, label, format, sub]) => row(label, stepper(o[k], { ...REHAB_INFERRED[k], format }, (v) => settings.setRehab(k, v)), sub)),

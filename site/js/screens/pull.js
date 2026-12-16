@@ -1,6 +1,6 @@
 import { createPullDetector, asymmetry } from '../core.js';
 import { source } from '../source.js';
-import { settings, db, newId, recentNames } from '../store.js';
+import { settings, db, newId } from '../store.js';
 import { h, Gauge, niceMax, force, unit, segmented, toast, sparkline } from '../ui.js';
 import { connectScale } from '../app.js';
 
@@ -24,11 +24,6 @@ export function mountPull(view) {
   const peakBox = h('div', { class: 'peak-box' }, h('span', { class: 'peak-label' }, 'Peak'), peakNum, h('span', { class: 'peak-unit' }, unit()));
 
   const hand = segmented([{ label: 'Left', value: 'L' }, { label: 'Both', value: 'B' }, { label: 'Right', value: 'R' }], session.hand, (v) => (session.hand = v), 'hand-toggle');
-  const listId = 'names-' + Math.random().toString(36).slice(2);
-  const datalist = h('datalist', { id: listId });
-  const nameInput = h('input', { class: 'field', type: 'text', placeholder: "Who's pulling? (optional)", value: session.name, list: listId, autocomplete: 'off', enterkeyhint: 'done', 'aria-label': 'Name' });
-  nameInput.addEventListener('input', () => (session.name = nameInput.value.trim()));
-  db.all().then((recs) => datalist.replaceChildren(...recentNames(recs).map((n) => h('option', { value: n }))));
 
   const connectCta = h('button', { class: 'btn primary wide', onclick: () => connectScale() }, 'Connect scale');
   const resetBtn = h('button', { class: 'btn primary wide reset', onclick: reset }, 'Reset');
@@ -45,7 +40,7 @@ export function mountPull(view) {
   view.append(
     ...(banner ? [banner] : []),
     h('div', { class: 'pull-stage' }, gauge.el, peakBox),
-    h('div', { class: 'pull-controls' }, hand, nameInput, datalist, connectCta, resetBtn, hint),
+    h('div', { class: 'pull-controls' }, hand, connectCta, resetBtn, hint),
     h('div', { class: 'pull-session' }, h('div', { class: 'section-head' }, h('h2', {}, 'This session'), newSessionBtn), summary, list),
   );
 
@@ -95,7 +90,7 @@ export function mountPull(view) {
         .map((p, i) =>
           h('li', { class: `pull-row${flash && i === pulls.length - 1 ? ' new' : ''}` },
             h('span', { class: `hand-tag h-${p.hand}` }, p.hand === 'B' ? 'Both' : p.hand),
-            h('span', { class: 'pull-name' }, p.name || 'Unnamed'),
+            h('span', { class: 'pull-name' }, p.name || h('small', {}, new Date(p.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }))),
             sparkline(p.samples, { w: 64, h: 22 }),
             h('span', { class: 'pull-peak' }, force(p.peak), h('small', {}, ` ${unit()}`)),
           ))
@@ -104,7 +99,7 @@ export function mountPull(view) {
     // Best L/R per person and asymmetry
     const byName = new Map();
     for (const p of pulls) {
-      const k = p.name || 'Unnamed';
+      const k = p.name || 'Best';
       const e = byName.get(k) || { L: 0, R: 0, B: 0 };
       e[p.hand] = Math.max(e[p.hand], p.peak);
       byName.set(k, e);
@@ -122,7 +117,7 @@ export function mountPull(view) {
           a ? h('div', { class: `asym${a.pct >= 10 ? ' warn' : ''}` }, a.weaker ? `${a.pct.toFixed(0)} % asymmetry, ${a.weaker === 'L' ? 'left' : 'right'} weaker` : 'Even left and right') : null);
       }),
     );
-    if (!pulls.length) summary.append(h('p', { class: 'empty' }, 'Pulls appear here when force rises past the threshold and returns to zero. Tap Reset between people or hands.'));
+    if (!pulls.length) summary.append(h('p', { class: 'empty' }, 'Pulls appear here when force rises past the threshold and returns to zero. Tap Reset between hands.'));
   }
   renderList();
 

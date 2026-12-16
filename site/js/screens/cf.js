@@ -191,6 +191,7 @@ function setupView(view, go) {
 
   view.append(
     h('header', { class: 'screen-head' },
+      h('a', { class: 'back-btn', href: '#train' }, '‹ Train'),
       h('h1', {}, 'Critical force test'),
       h('p', { class: 'lede' }, `${P.reps} maximal pulls of ${P.work} s with ${P.rest} s rest. Four minutes, all-out from the very first rep. Don't pace it.`)),
     h('div', { class: 'proto-strip', 'aria-hidden': 'true' }, Array.from({ length: P.reps }, () => h('span', {}, h('i', { class: 'w' }), h('i', { class: 'r' })))),

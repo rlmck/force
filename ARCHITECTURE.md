@@ -23,7 +23,7 @@ WH-C06 adverts ──► source.js (ForceSource) ──'sample' event──► s
 | `site/js/store.js` | `settings` (localStorage key `force.settings`) and `db` (IndexedDB) |
 | `site/js/ui.js` | `h()` DOM helper, icons, sheets and toasts, hold buttons, steppers, `Gauge`, canvas charts, `shareFile` |
 | `site/js/audio.js` | Web Audio cues. `scheduleCF(t0, protocol)` schedules pull/rest beeps for any protocol; `beep('warn')` is the overshoot tone |
-| `site/js/screens/*.js` | One module per tab: `warmup`, `pull`, `cf`, `rehab`, `history`, `settings` (Settings also has Debug and Setup) |
+| `site/js/screens/*.js` | One module per screen: `pull`, `train` (hub for the guided modes), `warmup`, `cf`, `rehab`, `history`, `settings` (Settings also has Debug and Setup) |
 | `site/sw.js` | Service worker. Network first (2.5 s timeout), cache fallback. `SHELL` list and `VERSION` |
 | `tools/` | `serve.mjs` (local server), `sim-cf.mjs`, `sim-rehab.mjs` and `sim-warmup.mjs` (headless runs, also used in tests and CI), `make-icons.mjs` |
 | `test/` | `node:test` suites for `core.js` and the simulator |
@@ -34,8 +34,9 @@ Hash routes, `#name/arg`. `route()` in `app.js` maps `name` to a `mount(view, ar
 
 | Hash | Screen |
 |---|---|
+| `#train` | Hub listing the guided modes (warm-up, CF test, rehab). Their routes light the Train tab |
 | `#warmup` | Finger warm-up: setup, run and result (module state, nothing saved) |
-| `#pull` (default) | Pull max test |
+| `#pull` (default) | Pull max test. The bottom bar has four tabs: Pull, Train, History, Settings |
 | `#cf` | CF test setup, run and result |
 | `#rehab`, `#rehab/new`, `#rehab/<blockId>`, `#rehab/run` | Rehab home, new block form, block page, session runner |
 | `#history`, `#result/<id>`, `#session/<id>`, `#rehab-session/<id>` | History list and detail views |
@@ -80,7 +81,7 @@ Things to keep in mind:
 
 ## Settings (localStorage)
 
-`force.settings` holds `units` (`kg | N`), `pullThreshold`, `endReps`, `correction`, `metric`, `sound`, `vibration`, `simulator`, `setupSeen`, `rehabInfoHidden`, `rehab` (overrides for the Inferred rehab values), `warmupGrip` and `warmup` (pull and rest length overrides). Settings groups them by mode: General, Warm-up, Pull, Critical Force, Rehab, Scale. Use `settings.analysisOptions()` for CF and `settings.rehabOptions()` for rehab; the latter clamps through `rehabOptions()` in `core.js`. CF and rehab records save the options they were analysed with.
+`force.settings` holds `units` (`kg | N`), `pullThreshold`, `endReps`, `correction`, `metric`, `sound`, `vibration`, `simulator`, `setupSeen`, `rehabInfoHidden`, `rehab` (overrides for the Inferred rehab values), `warmupGrip` and `warmup` (pull and rest length overrides). Settings groups them by mode in collapsible sections (only General starts open): General, Warm-up, Pull, Critical force, Rehab, Scale. Use `settings.analysisOptions()` for CF and `settings.rehabOptions()` for rehab; the latter clamps through `rehabOptions()` in `core.js`. CF and rehab records save the options they were analysed with.
 
 ## Analysis entry points (`core.js`)
 

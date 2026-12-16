@@ -45,6 +45,7 @@ function setupView(view) {
   const status = h('p', { class: 'muted small center' });
   put(view,
     h('header', { class: 'screen-head' },
+      h('a', { class: 'back-btn', href: '#train' }, '‹ Train'),
       h('h1', {}, 'Finger warm-up'),
       h('p', { class: 'lede' }, `${P.reps} short pulls on a ${o.edge} mm edge, building from easy to strong. You don't need to know your max: the scale learns your level as you go. About ${mins} minutes.`)),
     h('div', { class: 'form' },
@@ -213,7 +214,7 @@ function runView(view) {
       : ph.phase === 'countdown' ? 'Hands off. Then load smoothly, no jerky moves.'
         : ph.phase === 'rest' ? `Next: ${effortWord(eff).toLowerCase()}, ${effort10(eff)}/10${target != null ? `, about ${forceU(target)}` : ''}.${isLast ? ' Last pull: strong but controlled, not all-out.' : ''}`
           : target == null ? `${effortWord(eff)}: about ${effort10(eff)}/10 effort.` : isLast ? 'Strong but controlled. Not all-out.' : '';
-    cue.hidden = !cue.textContent;
+    cue.style.visibility = cue.textContent ? '' : 'hidden'; // keep its space so the panel never moves
 
     const v = source.value ?? 0;
     numEl.textContent = force(Math.abs(v) < 0.05 ? 0 : v);

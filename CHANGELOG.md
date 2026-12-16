@@ -2,6 +2,13 @@
 
 `APP_VERSION` (core.js) and `package.json` follow the release. `VERSION` in `site/sw.js` gets a `-n` suffix that is bumped on every deploy.
 
+## 1.3.0 tidy-up (sw `force-1.3.0-2`)
+
+- Bottom bar is down to four tabs: Pull, Train, History, Settings. Train lists Finger warm-up, Critical force test and Finger rehab, and each of those screens has a "‹ Train" link back.
+- Settings groups collapse. Only General starts open; each group shows a one-line summary of what is inside.
+- Pull screen: no "Who's pulling" field, and the gauge scales with screen height so the gauge, hand toggle, Reset and hint fit without scrolling. This session's pulls are below.
+- Rehab and warm-up running screens: the "Now" text ("Pull a little harder", "Too hard: ease off") and the cue line have fixed space, so the gauge panel no longer moves when you go out of the band.
+
 ## 1.3.0 (sw `force-1.3.0-1`)
 
 - **Warm-up tab**: a guided finger warm-up for anyone, no known max needed. Pick half crimp or 3 finger drag on a 20 mm edge, then 7 short pulls (5 s on, 30 s rest) from easy to strong but controlled. From pull 3 the gauge shows a target based on your earlier pulls. Ends with a rough max for today. Nothing is saved yet.

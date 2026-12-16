@@ -152,6 +152,7 @@ function homeView(view) {
   const list = h('div', { class: 'block-list' });
   put(view, 
     h('header', { class: 'screen-head' },
+      h('a', { class: 'back-btn', href: '#train' }, '‹ Train'),
       h('h1', {}, 'Rehab', safetyButton()),
       h('p', { class: 'lede' }, 'A 4-week, progressive finger pulley rehab block on the hangboard, guided by the scale. It is stage 4 of the five-stage rehab in ', h('i', {}, BOOK), '.')),
     list,
@@ -832,7 +833,7 @@ function setView(view, go) {
     stale.className = `stale-ind ${sig.state}`;
     stale.textContent = sig.state === 'stale' ? `Signal ${sig.since.toFixed(1)} s` : sig.state === 'lost' ? `No signal ${Math.floor(sig.since)} s` : sig.state === 'live' ? 'Live' : 'Waiting';
     cue.textContent = ph.phase === 'countdown' ? 'Hands off. Then load slowly, no jerky moves.' : '';
-    cue.hidden = !cue.textContent;
+    cue.style.visibility = cue.textContent ? '' : 'hidden'; // keep its space so the panel never moves
 
     const v = source.value ?? 0;
     numEl.textContent = force(Math.abs(v) < 0.05 ? 0 : v);

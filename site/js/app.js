@@ -8,6 +8,7 @@ import { mountCF, cfRunning, recoverInterrupted } from './screens/cf.js';
 import { mountRehab, mountRehabSession, rehabRunning, recoverRehab } from './screens/rehab.js';
 import { mountHistory, mountResult, mountSession } from './screens/history.js';
 import { mountSettings, mountDebug, mountSetup } from './screens/settings.js';
+import { mountTrain } from './screens/train.js';
 
 const main = document.getElementById('main');
 const tabbar = document.getElementById('tabbar');
@@ -85,11 +86,10 @@ document.addEventListener('visibilitychange', keepAwake);
 export { keepAwake };
 
 // ---- router ------------------------------------------------------------------------------------
+// Four tabs. Pull is the everyday screen; the guided modes (warm-up, CF test, rehab) live under Train.
 const TABS = [
-  { id: 'warmup', label: 'Warm-up', icon: 'warmup' },
   { id: 'pull', label: 'Pull', icon: 'pull' },
-  { id: 'cf', label: 'CF test', icon: 'cf' },
-  { id: 'rehab', label: 'Rehab', icon: 'rehab' },
+  { id: 'train', label: 'Train', icon: 'train' },
   { id: 'history', label: 'History', icon: 'history' },
   { id: 'settings', label: 'Settings', icon: 'settings' },
 ];
@@ -122,9 +122,9 @@ function route() {
   main.replaceChildren();
   main.scrollTop = 0;
   window.scrollTo(0, 0);
-  const tab = { result: 'history', session: 'history', 'rehab-session': 'history', debug: 'settings', setup: 'settings' }[name] || name;
+  const tab = { warmup: 'train', cf: 'train', rehab: 'train', result: 'history', session: 'history', 'rehab-session': 'history', debug: 'settings', setup: 'settings' }[name] || name;
   tabbar.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t.dataset.tab === tab));
-  const screens = { warmup: mountWarmup, pull: mountPull, cf: mountCF, rehab: mountRehab, 'rehab-session': mountRehabSession, history: mountHistory, settings: mountSettings, result: mountResult, session: mountSession, debug: mountDebug, setup: mountSetup };
+  const screens = { train: mountTrain, warmup: mountWarmup, pull: mountPull, cf: mountCF, rehab: mountRehab, 'rehab-session': mountRehabSession, history: mountHistory, settings: mountSettings, result: mountResult, session: mountSession, debug: mountDebug, setup: mountSetup };
   const mount = screens[name] || mountPull;
   const view = h('section', { class: `screen screen-${name}` });
   main.append(view);
