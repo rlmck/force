@@ -1,7 +1,7 @@
 import { createPullDetector, asymmetry } from '../core.js';
 import { source } from '../source.js';
 import { settings, db, newId } from '../store.js';
-import { h, Gauge, niceMax, force, unit, segmented, toast, sparkline } from '../ui.js';
+import { h, Gauge, niceMax, force, unit, segmented, toast, sparkline, nav } from '../ui.js';
 import { connectScale } from '../app.js';
 
 // One pull session per visit (survives tab switches, not reloads).
@@ -13,7 +13,7 @@ export function pullFor({ hand, name = '', back, label }) {
   session.hand = hand;
   if (name) session.name = name;
   context = { hand, back, label };
-  location.hash = '#pull';
+  nav('#pull');
 }
 
 export function mountPull(view) {

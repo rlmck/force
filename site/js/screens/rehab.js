@@ -3,10 +3,11 @@
 import {
   phaseAt, repWindow, analyzeRehabSet, summarizeRehabSession, nextTarget, startingTarget, rehabPlan, rehabCalendar,
   rehabBand, timeInBand, daysBetween, localISO, recordsToCSV,
+  analyzeStrengthSet, strengthBand, strengthStart, otherHandNext, OTHER_HAND,
 } from '../core.js';
 import { source, now } from '../source.js';
 import { settings, db, newId, recentNames } from '../store.js';
-import { h, icon, Gauge, niceMax, force, forceU, unit, segmented, stepper, toast, holdButton, clock, sheet, confirmSheet, dateTime, drawSetTrace, shareFile } from '../ui.js';
+import { h, icon, Gauge, niceMax, force, forceU, unit, segmented, stepper, toast, holdButton, clock, sheet, confirmSheet, dateTime, drawSetTrace, shareFile, nav, backHook } from '../ui.js';
 import { unlockAudio, scheduleCF, beep } from '../audio.js';
 import { connectScale, keepAwake } from '../app.js';
 import { pullFor } from './pull.js';
@@ -49,7 +50,8 @@ function infoBody() {
     sec('During the session',
       GRIP_NOTE,
       'Load slowly, with no jerky or sudden moves (p. 115). A tone sounds if you go well over the target.',
-      'Sharp pain: tap "Sharp pain: stop" and end the session (p. 176).'),
+      'Sharp pain: tap "Sharp pain: stop" and end the session (p. 176).',
+      'Optional: in each 3 min rest, do one short strength set with your other hand. It keeps that hand strong while the injured one recovers.'),
     sec('Afterwards',
       'Ice the finger (p. 181) and repeat the range-of-movement exercises (p. 182).',
       REST_DAYS,
@@ -77,13 +79,6 @@ const planFor = (block, opts = settings.rehabOptions()) => rehabPlan({ startDate
 const blockTitle = (b) => b.meta.finger || `${HANDS[b.meta.hand]} hand`;
 const ACTION = { raise: 'Raise', repeat: 'Repeat', drop: 'Drop', stop: 'Stop' };
 
-function painPicker(value, onChange) {
-  const el = h('div', { class: 'pain-scale', role: 'radiogroup', 'aria-label': 'Pain from 0 to 10' });
-  const render = (v) => el.replaceChildren(...Array.from({ length: 11 }, (_, i) =>
-    h('button', { type: 'button', role: 'radio', 'aria-checked': String(v === i), class: `p${i}${v === i ? ' on' : ''}`, onclick: () => { render(i); onChange(i); } }, String(i))));
-  render(value);
-  return el;
-}
 /** DOM append that skips null/false (the h() helper does this for children; Element.append does not). */
 const put = (el, ...xs) => el.append(...xs.flat().filter((x) => x != null && x !== false));
 const field = (label, input, extra) => h('label', { class: 'form-row' }, h('span', { class: 'form-label' }, label), input, extra || null);
@@ -127,7 +122,7 @@ export async function recoverRehab() {
       buttons: [{ label: 'Discard', value: 'discard', kind: 'ghost' }, { label: 'View', value: 'view', kind: 'primary' }],
     });
     if (v === 'discard') await db.delete(r.id);
-    else if (v === 'view') location.hash = `#rehab-session/${r.id}`;
+    else if (v === 'view') nav(`#rehab-session/${r.id}`);
   }
 }
 
@@ -290,7 +285,7 @@ function newBlockView(view) {
     };
     await db.put(block);
     draft = null;
-    location.hash = `#rehab/${block.id}`;
+    nav(`#rehab/${block.id}`);
   }
 
   put(view, 
@@ -379,10 +374,10 @@ function blockView(view, id) {
 
     const logTable = block.log.length
       ? h('table', { class: 'rep-table log-table' },
-        h('thead', {}, h('tr', {}, ['#', 'Date', 'Target', 'Reps', 'Pain', 'Next'].map((c) => h('th', {}, c)))),
-        h('tbody', {}, block.log.map((e) => h('tr', { class: e.action === 'drop' || e.action === 'stop' ? 'bad' : '', onclick: () => (location.hash = `#rehab-session/${e.sessionId}`) },
+        h('thead', {}, h('tr', {}, ['#', 'Date', 'Target', 'Reps', 'Next'].map((c) => h('th', {}, c)))),
+        h('tbody', {}, block.log.map((e) => h('tr', { class: e.action === 'drop' || e.action === 'stop' ? 'bad' : '', onclick: () => (nav(`#rehab-session/${e.sessionId}`)) },
           h('td', {}, e.index + 1), h('td', {}, fmtDate(e.date, { day: 'numeric', month: 'short' })), h('td', {}, force(e.target)),
-          h('td', {}, `${e.repsHit}/${e.planned}`), h('td', {}, e.maxPain ?? '—'), h('td', {}, `${ACTION[e.action]} ${force(e.next)}`)))))
+          h('td', {}, `${e.repsHit}/${e.planned}`), h('td', {}, `${ACTION[e.action]} ${force(e.next)}`)))))
       : null;
     const others = sessions.filter((s) => !block.log.some((e) => e.sessionId === s.id));
 
@@ -406,7 +401,7 @@ function blockView(view, id) {
           for (const s of sessions) await db.delete(s.id);
           await db.delete(block.id);
           toast('Deleted');
-          location.hash = '#rehab';
+          nav('#rehab');
         } }, icon('trash', 18), 'Delete')),
     );
   });
@@ -427,11 +422,9 @@ function endOfBlock(block, opts) {
     h('p', { class: 'lede' }, `${log.length} sessions, from ${forceU(log[0]?.target)} to ${forceU(last?.target)}.`),
     h('h3', { class: 'mini-title' }, 'Target per session'),
     lineChart(log.map((e) => e.target), { fmt: (v) => force(v), unitLabel: unit() }),
-    h('h3', { class: 'mini-title' }, 'Max pain per session'),
-    barChart(log.map((e) => e.maxPain ?? 0), { max: 10 }),
     h('table', { class: 'rep-table' },
-      h('thead', {}, h('tr', {}, ['#', 'Target', 'Reps hit', 'Pain'].map((c) => h('th', {}, c)))),
-      h('tbody', {}, log.map((e) => h('tr', {}, h('td', {}, e.index + 1), h('td', {}, force(e.target)), h('td', {}, `${e.repsHit}/${e.planned}`), h('td', {}, e.maxPain ?? '—'))))),
+      h('thead', {}, h('tr', {}, ['#', 'Target', 'Reps hit'].map((c) => h('th', {}, c)))),
+      h('tbody', {}, log.map((e) => h('tr', {}, h('td', {}, e.index + 1), h('td', {}, force(e.target)), h('td', {}, `${e.repsHit}/${e.planned}`))))),
     hm > 0 && last ? h('div', { class: 'stat eob-pct' },
       h('div', { class: 'stat-label' }, 'Last target, as % of the uninjured hand'),
       h('div', { class: 'stat-value' }, `${Math.round((last.target / hm) * 100)} %`),
@@ -441,7 +434,7 @@ function endOfBlock(block, opts) {
       h('p', {}, 'If progress stalls, try a few weeks of moderate climbing (if safe), then another round. Severe injuries may need 3 or more rounds over several months (p. 182–183).'),
       h('p', {}, "The book's example: 3 weeks off, another 4-week round, a month of moderate climbing, then a third round; 6 months in all (p. 182)."),
       h('p', {}, 'After rehab, stage 5 is a return to normal training at reduced volume. Mild swelling after hard sessions is normal; keep icing and doing range-of-movement work (p. 183).')),
-    h('button', { class: 'btn primary wide', onclick: () => { draft = freshDraft(block); location.hash = '#rehab/new'; } }, 'Start another block'));
+    h('button', { class: 'btn primary wide', onclick: () => { draft = freshDraft(block); nav('#rehab/new'); } }, 'Start another block'));
 }
 
 function lineChart(values, { fmt = String, unitLabel = '' } = {}) {
@@ -463,24 +456,6 @@ function lineChart(values, { fmt = String, unitLabel = '' } = {}) {
     values.map((v, i) => h('svg:text', { x: x(i), y: H - 4, class: 'mc-axis', 'text-anchor': 'middle' }, String(i + 1))));
 }
 
-function barChart(values, { max = 10 } = {}) {
-  const W = 320;
-  const H = 90;
-  const pad = { l: 34, r: 10, t: 8, b: 20 };
-  const slot = (W - pad.l - pad.r) / Math.max(1, values.length);
-  const y = (v) => pad.t + (H - pad.t - pad.b) * (1 - v / max);
-  return h('svg:svg', { viewBox: `0 0 ${W} ${H}`, class: 'mini-chart', role: 'img', 'aria-label': `Max pain per session: ${values.join(', ')} out of 10` },
-    h('svg:text', { x: pad.l - 6, y: y(max), class: 'mc-axis', 'text-anchor': 'end', 'dominant-baseline': 'central' }, String(max)),
-    h('svg:text', { x: pad.l - 6, y: y(0), class: 'mc-axis', 'text-anchor': 'end', 'dominant-baseline': 'central' }, '0'),
-    values.map((v, i) => {
-      const bx = pad.l + i * slot + slot * 0.2;
-      return [
-        h('svg:rect', { x: bx, y: y(v), width: slot * 0.6, height: Math.max(1, y(0) - y(v)), rx: 3, class: `mc-bar${v >= 5 ? ' high' : v >= 3 ? ' mid' : ''}` }),
-        h('svg:text', { x: bx + slot * 0.3, y: H - 4, class: 'mc-axis', 'text-anchor': 'middle' }, String(i + 1)),
-      ];
-    }).flat());
-}
-
 // =================================================================================================
 // Starting a session
 // =================================================================================================
@@ -494,10 +469,13 @@ async function startSession(block, target = block.nextTarget) {
     const go = await sheet({ title: 'Too soon', body, buttons: [{ label: 'Wait', value: false, kind: 'primary' }, { label: 'Start anyway', value: true }] });
     if (!go) return;
   }
+  const sopts = settings.strengthOptions();
   run = {
     blockId: block.id,
     block,
     opts,
+    sopts,
+    otherTarget: await otherHandTarget(block, sopts),
     early: plan.tooSoon,
     stage: settings.get('rehabInfoHidden') ? 'preflight' : 'info',
     locked: false,
@@ -515,8 +493,22 @@ async function startSession(block, target = block.nextTarget) {
     ending: false,
     preSharp: undefined,
   };
-  location.hash = '#rehab/run';
+  nav('#rehab/run');
 }
+
+/** Other-hand target: saved on the block after a session, else Max strength's start % of its max, else a light default. */
+async function otherHandTarget(block, sopts) {
+  if (block.otherTarget > 0) return block.otherTarget;
+  let max = block.meta.healthyMax > 0 ? block.meta.healthyMax : null;
+  if (!max) {
+    // Latest Pull session with that hand: its best pull.
+    const hand = other(block.meta.hand);
+    const recs = (await db.all()).filter((r) => r.type === 'pulls' && r.pulls?.some((p) => p.hand === hand)).sort((a, b) => b.createdAt - a.createdAt);
+    if (recs[0]) max = Math.max(...recs[0].pulls.filter((p) => p.hand === hand).map((p) => p.peak));
+  }
+  return strengthStart(max, sopts) ?? OTHER_HAND.fallback;
+}
+const otherItem = () => ({ kind: 'other', hand: other(run.block.meta.hand), reps: OTHER_HAND.protocol.reps, protocol: { ...OTHER_HAND.protocol }, target: run.otherTarget, label: `${HANDS[other(run.block.meta.hand)]} hand` });
 
 function buildPlan() {
   const o = run.opts;
@@ -543,6 +535,7 @@ function lockAndCreate() {
     target: run.target,
     suggested: run.suggested,
     options: run.opts,
+    strengthOptions: run.sopts,
     source: source.mode,
     check: run.check ? { ...run.check } : null,
     warmup: null,
@@ -562,6 +555,14 @@ function endRun() {
 // Runner views
 // =================================================================================================
 function mountRunner(view) {
+  // Back before the first set, or after saving, goes to the block page (like Cancel / Done).
+  backHook.fn = () => {
+    if (!run || run.locked) return false;
+    const id = run.blockId;
+    endRun();
+    nav(`#rehab/${id}`);
+    return true;
+  };
   let cleanup = null;
   const go = () => {
     cleanup?.();
@@ -580,7 +581,7 @@ const stepHead = (title, lede, back) => h('header', { class: 'screen-head' },
   h('p', { class: 'step-kicker' }, `Session ${run.index + 1} · ${blockTitle(run.block)}`),
   h('h1', {}, title),
   lede ? h('p', { class: 'lede' }, lede) : null);
-const cancelLink = () => h('button', { class: 'back-btn', onclick: () => { const id = run.blockId; endRun(); location.hash = `#rehab/${id}`; } }, '‹ Cancel');
+const cancelLink = () => h('button', { class: 'back-btn', onclick: () => { const id = run.blockId; endRun(); nav(`#rehab/${id}`); } }, '‹ Cancel');
 
 // 1. Everything to know, on one page (can be hidden for next time)
 function infoView(view, go) {
@@ -682,18 +683,18 @@ function onVisibility() {
 }
 const onPageHide = () => persist();
 
-function startSet() {
+/** p: a plan item; by default the next injured-hand set. Other-hand sets (kind 'other') don't move setIdx. */
+function startSet(p = run.plan[run.setIdx]) {
   const o = run.opts;
-  const p = run.plan[run.setIdx];
   unlockAudio();
   source.zero();
-  const protocol = { ...o.protocol, reps: p.reps };
+  const protocol = p.protocol ? { ...p.protocol } : { ...o.protocol, reps: p.reps };
   const t0 = now() + o.countdown;
-  const set = { kind: p.kind, index: run.setIdx, target: p.target, protocol, startedAt: Date.now(), tare: source.tare, samples: [], repsCompleted: 0, status: 'running', overshootReps: [], pain: null, allHit: null, allHitAuto: null, repsHit: null, sharp: false, events: [] };
+  const set = { kind: p.kind, ...(p.hand ? { hand: p.hand } : {}), index: run.setIdx, target: p.target, protocol, startedAt: Date.now(), tare: source.tare, samples: [], repsCompleted: 0, status: 'running', overshootReps: [], pain: null, allHit: null, allHitAuto: null, repsHit: null, sharp: false, events: [] };
   run.record.sets.push(set);
   const w = repWindow(p.reps - 1, protocol);
   run.live = {
-    t0, set, protocol, band: rehabBand(p.target, o), end: w.end + 1.5, lastPhase: null, hiddenAt: null,
+    t0, set, item: p, protocol, band: p.kind === 'other' ? strengthBand(p.target, run.sopts) : rehabBand(p.target, o), end: w.end + 1.5, lastPhase: null, hiddenAt: null,
     cancelAudio: settings.get('sound') ? scheduleCF(t0, protocol) : () => {},
   };
   source.simQuiet(false);
@@ -742,6 +743,19 @@ function finishSet(status) {
   set.status = status;
   set.repsCompleted = status === 'complete' ? L.protocol.reps : pullsDone(el, L.protocol);
   set.endedAt = Date.now();
+  if (set.kind === 'other') {
+    // The uninjured hand: doesn't touch the rehab plan, the rest timer or the session's status.
+    const a = analyzeStrengthSet(set.samples, { ...run.sopts, target: set.target, protocol: set.protocol, repsCompleted: set.repsCompleted });
+    set.repsHit = a.hits;
+    set.allHit = a.allHit;
+    if (status !== 'complete') set.events.push({ type: 'aborted', t: el });
+    run.live = null;
+    document.body.classList.remove('immersive');
+    persist();
+    run.stage = 'between';
+    window.dispatchEvent(new CustomEvent('rehab-stage'));
+    return;
+  }
   const a = analyzeRehabSet(set.samples, { ...run.opts, target: set.target, protocol: set.protocol, repsCompleted: set.repsCompleted });
   set.allHitAuto = a.allHit;
   set.allHit = a.allHit;
@@ -775,7 +789,8 @@ function setView(view, go) {
   window.addEventListener('rehab-stage', onStage);
   document.body.classList.add('immersive');
   const P = L.protocol;
-  const p = run.plan[run.setIdx];
+  const p = L.item;
+  const isOther = p.kind === 'other';
   const field = h('div', { class: 'phase-field' }, h('div', { class: 'phase-fill' }));
   const word = () => h('div', { class: 'phase-word' }, h('span', { class: 'pw' }), h('span', { class: 'ps' }));
   const base = word();
@@ -795,16 +810,16 @@ function setView(view, go) {
   const panel = h('div', { class: 'run-panel' }, gauge.el,
     h('div', { class: 'run-stats' },
       h('div', {}, h('span', {}, 'Target'), targetEl),
-      h('div', {}, h('span', {}, 'In band, this rep'), bandEl),
+      h('div', {}, h('span', {}, isOther ? 'At target, this rep' : 'In band, this rep'), bandEl),
       h('div', {}, h('span', {}, 'Now'), stateEl)));
   const sharpBtn = h('button', { class: 'btn danger-ghost sharp-btn', type: 'button', onclick: () => finishSet('sharp') }, 'Sharp pain: stop');
-  const abortBtn = holdButton('Hold to abort', 1500, () => finishSet('aborted'), 'abort');
+  const abortBtn = holdButton(isOther ? 'Hold to stop this set' : 'Hold to abort', isOther ? 1200 : 1500, () => finishSet('aborted'), 'abort');
   put(view, 
     field,
     h('div', { class: 'run-top' }, h('div', { class: 'run-row' }, setLabel, stale, repLabel), segs),
     cue,
     panel,
-    h('div', { class: 'run-bottom two' }, sharpBtn, abortBtn),
+    isOther ? h('div', { class: 'run-bottom' }, abortBtn) : h('div', { class: 'run-bottom two' }, sharpBtn, abortBtn),
   );
   const band = L.band;
   let raf;
@@ -832,7 +847,7 @@ function setView(view, go) {
     const sig = source.signal();
     stale.className = `stale-ind ${sig.state}`;
     stale.textContent = sig.state === 'stale' ? `Signal ${sig.since.toFixed(1)} s` : sig.state === 'lost' ? `No signal ${Math.floor(sig.since)} s` : sig.state === 'live' ? 'Live' : 'Waiting';
-    cue.textContent = ph.phase === 'countdown' ? 'Hands off. Then load slowly, no jerky moves.' : '';
+    cue.textContent = ph.phase === 'countdown' ? (isOther ? `${p.label}. Hands off, then pull to the target. Harder is fine.` : 'Hands off. Then load slowly, no jerky moves.') : '';
     cue.style.visibility = cue.textContent ? '' : 'hidden'; // keep its space so the panel never moves
 
     const v = source.value ?? 0;
@@ -841,13 +856,13 @@ function setView(view, go) {
     gauge.set(Math.max(0, v), { target: p.target, band: [band.lo, band.hi], peak: null });
     const pulling = ph.phase === 'pull' && !tail;
     const st = v > band.over ? 'over' : v > band.hi ? 'high' : v >= band.lo ? 'in' : 'low';
-    stateEl.textContent = !pulling ? '—' : st === 'over' ? 'Too hard: ease off' : st === 'high' ? 'A bit high' : st === 'in' ? 'In band' : 'Pull a little harder';
-    stateEl.className = `band-state ${pulling ? st : ''}`;
+    stateEl.textContent = !pulling ? '—' : isOther ? (st === 'low' ? 'Pull harder' : 'At target') : st === 'over' ? 'Too hard: ease off' : st === 'high' ? 'A bit high' : st === 'in' ? 'In band' : 'Pull a little harder';
+    stateEl.className = `band-state ${pulling ? (isOther && st !== 'low' ? 'in' : st) : ''}`;
     panel.classList.toggle('over', pulling && st === 'over');
     if (pulling) {
       const ws = repWindow(ph.rep, P);
       const recent = live.set.samples.slice(-150);
-      bandEl.textContent = el - ws.start > 0.5 ? `${Math.round(timeInBand(recent, ws.start, el, band.lo, band.hi) * 100)} %` : '—';
+      bandEl.textContent = el - ws.start > 0.5 ? `${Math.round(timeInBand(recent, ws.start, el, band.lo, isOther ? Infinity : band.hi) * 100)} %` : '—';
     }
     raf = requestAnimationFrame(frame);
   };
@@ -860,21 +875,25 @@ function setView(view, go) {
   };
 }
 
-// 6. Between sets: pain, hit check, rest timer
+// 6. Between sets: how the set went, rest timer, and an optional set for the uninjured hand
 function betweenView(view, go) {
   const o = run.opts;
-  const set = run.record.sets[run.record.sets.length - 1];
+  const sets = run.record.sets;
+  const lastIdx = sets.findLastIndex((s) => s.kind !== 'other');
+  const set = sets[lastIdx];
+  const otherDone = sets.slice(lastIdx + 1).find((s) => s.kind === 'other');
   const a = analyzeRehabSet(set.samples, { ...o, target: set.target, protocol: set.protocol, repsCompleted: set.repsCompleted });
   const nextPlan = run.ending ? null : run.plan[run.setIdx + 1];
-  const needPain = () => set.kind === 'work' || set.sharp;
   const label = run.plan[run.setIdx].label;
+  // One other-hand set per rest, after working sets, unless the session stopped for pain or was aborted.
+  const offerOther = run.block.meta.hand in HANDS && set.kind === 'work' && !otherDone && (!run.ending || run.ending === 'done');
 
   const warnBox = h('div', { class: 'warn-box', hidden: true });
   const nextBtn = h('button', { class: 'btn primary wide start-btn' });
   const timerEl = h('div', { class: 'rest-clock' });
   const skip = holdButton('Hold to skip rest', 1200, () => { run.restEnd = now(); });
   const endLink = h('button', { class: 'link-btn', onclick: async () => {
-    if (!(await confirmSheet('End the session here?', 'The remaining sets are skipped. The session counts if you did at least one rep of a working set, and the target stays the same next time unless pain was high.', 'End session'))) return;
+    if (!(await confirmSheet('End the session here?', 'The remaining sets are skipped. The session counts if you did at least one rep of a working set. The target stays the same next time.', 'End session'))) return;
     run.record.endedEarly = true;
     run.ending = 'ended';
     go('between');
@@ -883,30 +902,40 @@ function betweenView(view, go) {
   let saving = false;
 
   const refresh = () => {
-    const pain = set.pain;
     const msgs = [];
     if (set.sharp) msgs.push('Sharp pain: the rest of the session is skipped (p. 176). ' + WARNING_SIGNS);
-    else if (pain != null && pain >= o.painDropMin) msgs.push(`Pain ${pain}/10 is high. Consider ending the session here. ${LISTEN}`);
     warnBox.replaceChildren(...msgs.map((m) => h('p', {}, m)));
     warnBox.hidden = !msgs.length;
-    const painOk = !needPain() || pain != null;
     const restLeft = run.restEnd == null ? 0 : run.restEnd - now();
     if (run.ending) {
       nextBtn.textContent = saving ? 'Saving…' : 'Save session';
-      nextBtn.disabled = saving || !painOk;
+      nextBtn.disabled = saving;
     } else {
       nextBtn.textContent = `Start ${nextPlan.kind === 'warmup' ? 'warm-up set' : nextPlan.label.replace(' of ', '/')}`;
-      nextBtn.disabled = !painOk || restLeft > 0 || source.mode === 'none';
+      nextBtn.disabled = restLeft > 0 || source.mode === 'none';
     }
+    if (otherBtn) otherBtn.disabled = source.mode === 'none';
     endLink.hidden = !!run.ending;
   };
 
   const repChips = h('div', { class: 'rep-chips' }, a.reps.map((r) => h('span', { class: `rep-chip ${r.hit ? 'hit' : 'miss'}${r.overshoot ? ' over' : ''}`, title: r.flags.join(' ') },
     h('b', {}, r.index + 1), `${Math.round(r.timeInBand * 100)}%`)));
 
-  const painBlock = needPain() ? h('div', { class: 'form' },
-    h('div', { class: 'form-row' }, h('span', { class: 'form-label' }, 'Pain during this set (0 = none, 10 = worst)'), painPicker(set.pain, (v) => { set.pain = v; persist(); refresh(); })),
-  ) : null;
+  // The uninjured hand: offer a set, or show how the one just done went.
+  const oh = HANDS[other(run.block.meta.hand)];
+  const OP = OTHER_HAND.protocol;
+  let otherBtn = null;
+  let otherCard = null;
+  if (offerOther) {
+    otherBtn = h('button', { class: 'btn wide', onclick: () => { startSet(otherItem()); go('set'); } }, `Start ${oh.toLowerCase()} hand`);
+    otherCard = h('div', { class: 'other-card' },
+      h('div', { class: 'other-head' }, h('b', {}, `Train your ${oh.toLowerCase()} hand while you rest`), h('small', {}, `Optional. ${OP.reps} × ${OP.work} s pulls, ${OP.rest} s rest, about ${Math.round((OP.reps * (OP.work + OP.rest)) / 10) * 10} s. Pulling harder than the target is fine.`)),
+      h('div', { class: 'other-row' },
+        stepper(run.otherTarget, { min: 1, max: 200, step: 0.5, format: (v) => `${force(v)} ${unit()}` }, (v) => { run.otherTarget = Math.round(v * 10) / 10; }),
+        otherBtn));
+  } else if (otherDone) {
+    otherCard = h('p', { class: 'muted small' }, `${oh} hand: ${otherDone.repsHit ?? 0} of ${otherDone.protocol.reps} reps at ${forceU(otherDone.target)}${otherDone.status === 'complete' ? '' : ' (stopped early)'}.`);
+  }
 
   put(view, 
     h('header', { class: 'screen-head' },
@@ -914,8 +943,8 @@ function betweenView(view, go) {
       h('h1', {}, set.status === 'aborted' ? `${label}: stopped` : set.sharp && set.status === 'sharp' ? `${label}: stopped` : `${label} done`),
       h('p', { class: 'lede' }, `${a.hits} of ${set.protocol.reps} reps in the band (${force(a.band.lo)}–${force(a.band.hi)} ${unit()}).${a.overshoots.length ? ` Overshoot on rep ${a.overshoots.map((i) => i + 1).join(', ')}: load more slowly.` : ''}`)),
     repChips,
-    painBlock,
     warnBox,
+    otherCard,
     !run.ending ? h('div', { class: 'rest-card' }, h('div', { class: 'stat-label' }, `Rest before ${nextPlan.label.toLowerCase()}`), timerEl, skip) : null,
     !run.ending ? h('p', { class: 'muted small' }, 'Hands off the scale when you press Start: it re-zeroes, then counts down from 5.') : null,
     sig,
@@ -956,6 +985,12 @@ async function saveSession() {
   const sum = summarizeRehabSession(rec.sets, o);
   const painIssue = sum.sharp || (sum.maxPain != null && sum.maxPain >= o.painDropMin);
   const counts = sum.workSetsDone > 0 || painIssue;
+  // The uninjured hand's target moves on its own rules (Max strength's), whether or not the rehab session counts.
+  const oh = otherHandNext(run.otherTarget, rec.sets, run.sopts);
+  if (oh.action) {
+    rec.otherHand = { hand: other(block.meta.hand), used: run.otherTarget, ...oh }; // target = next time
+    block.otherTarget = oh.target;
+  }
   rec.status = sum.sharp ? 'stopped' : rec.aborted || rec.endedEarly ? 'aborted' : 'complete';
   rec.cooldown = null;
   rec.notes = run.notes.trim();
@@ -984,7 +1019,7 @@ function resultView(view) {
   const res = rec.result;
   const block = run.block;
   const plan = planFor(block, run.opts);
-  const leave = () => { const id = run.blockId; endRun(); location.hash = `#rehab/${id}`; };
+  const leave = () => { const id = run.blockId; endRun(); nav(`#rehab/${id}`); };
   let card;
   if (!res.counts) {
     card = h('div', { class: 'decision repeat' }, h('h2', {}, "Doesn't count"), h('p', {}, 'No working sets were done, so the block is unchanged. Rest before trying again.'));
@@ -1002,14 +1037,15 @@ function resultView(view) {
     card,
     h('div', { class: 'stats' },
       h('div', { class: 'stat' }, h('div', { class: 'stat-label' }, 'Working reps in band'), h('div', { class: 'stat-value' }, `${res.repsHit}/${res.planned}`)),
-      h('div', { class: 'stat' }, h('div', { class: 'stat-label' }, 'Max pain'), h('div', { class: 'stat-value' }, res.maxPain != null ? `${res.maxPain}/10` : '—'))),
+      rec.otherHand ? h('div', { class: 'stat' }, h('div', { class: 'stat-label' }, `${HANDS[rec.otherHand.hand]} hand at target`), h('div', { class: 'stat-value' }, `${rec.otherHand.hit}/${rec.otherHand.planned}`),
+        h('div', { class: 'stat-sub' }, rec.otherHand.action === 'raise' ? `Next time ${forceU(rec.otherHand.target)}` : rec.otherHand.action === 'drop' ? `Next time ${forceU(rec.otherHand.target)} (dropped)` : `Next time ${forceU(rec.otherHand.target)} again`)) : null),
     block.status === 'complete' ? h('p', { class: 'ok-note' }, 'That was the last session of the block. See the summary on the block page.')
       : block.status === 'active' && plan.nextDate ? h('p', { class: 'lede' }, `Next session: ${fmtDate(plan.nextDate)} (${relDay(plan.nextDate)}). ${REST_DAYS}`) : null,
     h('p', { class: 'muted small' }, 'Cool down: ice the finger (p. 181) and repeat the range-of-movement exercises (p. 182).'),
     h('p', { class: 'muted small' }, LISTEN),
     h('div', { class: 'sticky-cta' },
       h('button', { class: 'btn primary wide', onclick: leave }, 'Done'),
-      h('button', { class: 'link-btn', onclick: () => { const id = rec.id; endRun(); location.hash = `#rehab-session/${id}`; } }, 'View the data')),
+      h('button', { class: 'link-btn', onclick: () => { const id = rec.id; endRun(); nav(`#rehab-session/${id}`); } }, 'View the data')),
   );
 }
 
@@ -1026,24 +1062,27 @@ export function mountRehabSession(view, id) {
     const canvases = [];
     let w = 0;
     const setBlocks = (r.sets || []).map((set) => {
-      const a = analyzeRehabSet(set.samples || [], { ...o, target: set.target, protocol: set.protocol, repsCompleted: set.repsCompleted });
-      const name = set.kind === 'warmup' ? 'Warm-up set' : `Set ${++w}`;
+      const isOther = set.kind === 'other';
+      const a = isOther
+        ? analyzeStrengthSet(set.samples || [], { ...(r.strengthOptions || {}), target: set.target, protocol: set.protocol, repsCompleted: set.repsCompleted })
+        : analyzeRehabSet(set.samples || [], { ...o, target: set.target, protocol: set.protocol, repsCompleted: set.repsCompleted });
+      const name = set.kind === 'warmup' ? 'Warm-up set' : isOther ? `${HANDS[set.hand] || 'Other'} hand` : `Set ${++w}`;
       const canvas = h('canvas', { class: 'chart', role: 'img', 'aria-label': `${name} force trace with the target band` });
       canvases.push([canvas, set, a]);
       return h('section', { class: 'set-detail' },
         h('h2', { class: 'chart-title' }, `${name}: ${forceU(set.target)}`),
         h('p', { class: 'chart-legend' }, [
-          `${a.hits}/${set.protocol.reps} in band`,
-          set.kind === 'work' || set.pain != null ? `pain ${set.pain ?? '—'}/10` : null,
+          `${a.hits}/${set.protocol.reps} ${isOther ? 'at target' : 'in band'}`,
+          set.pain != null ? `pain ${set.pain}/10` : null,
           set.sharp ? 'sharp pain' : null,
           set.allHit !== set.allHitAuto ? `hit answer edited to ${set.allHit ? 'yes' : 'no'}` : null,
           set.status !== 'complete' ? set.status : null,
         ].filter(Boolean).join(' · ')),
         canvas,
         h('table', { class: 'rep-table' },
-          h('thead', {}, h('tr', {}, ['Rep', 'Mean', 'Peak', 'In band', 'Cover', ''].map((c) => h('th', {}, c)))),
+          h('thead', {}, h('tr', {}, ['Rep', 'Mean', 'Peak', isOther ? 'At target' : 'In band', 'Cover', ''].map((c) => h('th', {}, c)))),
           h('tbody', {}, a.reps.map((rp) => h('tr', { class: rp.hit ? '' : 'bad' },
-            h('td', {}, rp.index + 1), h('td', {}, force(rp.mean)), h('td', {}, force(rp.peak)), h('td', {}, `${Math.round(rp.timeInBand * 100)}%`),
+            h('td', {}, rp.index + 1), h('td', {}, force(rp.mean)), h('td', {}, force(rp.peak)), h('td', {}, `${Math.round((rp.timeInBand ?? rp.timeAtTarget) * 100)}%`),
             h('td', {}, `${Math.round(rp.coverage * 100)}%`), h('td', { class: 'flags' }, rp.flags.filter((f) => f !== 'patchy' || !rp.valid).join(' ')))))));
     });
     const yes = (v) => (v === true ? 'yes' : v === false ? 'no' : '—');
@@ -1060,7 +1099,8 @@ export function mountRehabSession(view, id) {
         res.reason ? h('p', {}, res.reason) : null) : null,
       res ? h('div', { class: 'stats' },
         h('div', { class: 'stat' }, h('div', { class: 'stat-label' }, 'Working reps in band'), h('div', { class: 'stat-value' }, `${res.repsHit}/${res.planned}`)),
-        h('div', { class: 'stat' }, h('div', { class: 'stat-label' }, 'Max pain'), h('div', { class: 'stat-value' }, res.maxPain != null ? `${res.maxPain}/10` : '—'))) : null,
+        res.maxPain != null ? h('div', { class: 'stat' }, h('div', { class: 'stat-label' }, 'Max pain'), h('div', { class: 'stat-value' }, `${res.maxPain}/10`)) : null,
+        r.otherHand ? h('div', { class: 'stat' }, h('div', { class: 'stat-label' }, `${HANDS[r.otherHand.hand]} hand at target`), h('div', { class: 'stat-value' }, `${r.otherHand.hit}/${r.otherHand.planned}`), h('div', { class: 'stat-sub' }, `At ${forceU(r.otherHand.used)}, next ${forceU(r.otherHand.target)}`)) : null) : null,
       block ? h('a', { class: 'link-btn', href: `#rehab/${block.id}` }, `Open the block (${blockTitle(block)})`) : null,
       ...setBlocks,
       h('details', { class: 'rep-table-wrap' }, h('summary', {}, 'Checks and notes'),
@@ -1076,7 +1116,7 @@ export function mountRehabSession(view, id) {
           if (!(await confirmSheet('Delete this session?', "It is removed from this phone. The block keeps its summary line for it, so the progression doesn't change."))) return;
           await db.delete(r.id);
           toast('Deleted');
-          location.hash = '#history';
+          nav('#history');
         } }, icon('trash', 18), 'Delete')),
     );
     const draw = () => canvases.forEach(([c, set, a]) => drawSetTrace(c, set.samples || [], { protocol: set.protocol, target: set.target, band: a.band }));

@@ -648,3 +648,12 @@ textarea.field { resize: vertical; min-height: 80px; font: inherit; }
 .next-up { margin: 4px 0 8px; }
 .progress-list { display: grid; }
 .progress-list .decision h2 { font-size: 28px; }
+
+/* Rehab: optional set for the uninjured hand during the rest */
+.other-card { display: grid; gap: 12px; margin: 14px 0 4px; padding: 14px; border-radius: var(--r-lg); background: var(--amber-deep); border: 1px solid rgba(255, 178, 30, 0.3); }
+.other-head { display: grid; gap: 3px; }
+.other-head b { font: 600 20px/1.1 var(--font-display); color: var(--amber); }
+.other-head small { font-size: 13px; color: #cfc6b4; }
+.other-row { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: center; }
+.other-row .stepper { background: var(--bg); }
+.other-row .btn { min-height: 48px; padding: 0 12px; }

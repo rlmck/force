@@ -56,6 +56,18 @@ export function icon(name, size = 22) {
   return h('svg:svg', { viewBox: '0 0 24 24', width: size, height: size, fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, h('svg:path', { d: ICONS[name] }));
 }
 
+// ---- navigation --------------------------------------------------------------------------------
+// In-app moves replace the current history entry, so the stack stays [base, screen] and the Android back
+// button can mean "up a level" (app.js). A screen with inner steps sets backHook.fn: return true if it handled back.
+export const backHook = { fn: null };
+export function nav(hash) {
+  if (location.hash === hash) return;
+  // Sitting on the base entry (back was pressed on Pull): push, so the base stays underneath.
+  if (history.state?.base) history.pushState({ top: 1 }, '', hash);
+  else history.replaceState({ top: 1 }, '', hash);
+  window.dispatchEvent(new HashChangeEvent('hashchange'));
+}
+
 // ---- toast & dialogs ---------------------------------------------------------------------------
 export function toast(text, ms = 2200) {
   const el = h('div', { class: 'toast', role: 'status' }, text);

@@ -1,7 +1,7 @@
 import { APP_VERSION } from './core.js';
 import { source, detectSupport } from './source.js';
 import { settings, db } from './store.js';
-import { h, icon, toast, sheet } from './ui.js';
+import { h, icon, toast, sheet, nav, backHook } from './ui.js';
 import { mountPull } from './screens/pull.js';
 import { mountWarmup, warmupRunning } from './screens/warmup.js';
 import { mountCF, cfRunning, recoverInterrupted } from './screens/cf.js';
@@ -59,11 +59,11 @@ export async function connectScale({ acceptAll = false } = {}) {
     return;
   }
   if (source.mode === 'ble' && !acceptAll) {
-    location.hash = '#debug';
+    nav('#debug');
     return;
   }
   if (!support.ok) {
-    location.hash = '#setup';
+    nav('#setup');
     return;
   }
   try {
@@ -121,10 +121,11 @@ function route() {
     toast('Strength session running. Finish it, or hold Stop to end the set.');
     return;
   }
-  if (current === location.hash && cleanup) return;
+  if (current === location.hash) return;
   current = location.hash;
   cleanup?.();
   cleanup = null;
+  backHook.fn = null;
   main.replaceChildren();
   main.scrollTop = 0;
   window.scrollTo(0, 0);
@@ -138,6 +139,35 @@ function route() {
 }
 window.addEventListener('hashchange', route);
 
+// ---- back button: up a level ---------------------------------------------------------------------
+// The history stack is kept at [base, screen]: in-app moves replace the screen entry (nav() in ui.js, and tab and
+// link clicks below). Android back pops to base; we put the screen entry back and go to its parent instead.
+// On Pull (the top) back leaves the app.
+const PARENT = { train: '#pull', history: '#pull', settings: '#pull', warmup: '#train', cf: '#train', rehab: '#train', strength: '#train', result: '#history', session: '#history', 'rehab-session': '#history', 'strength-session': '#history', debug: '#settings', setup: '#settings' };
+function parentOf(hash) {
+  const [name, arg] = (hash || '#pull').slice(1).split('/');
+  if ((name === 'rehab' || name === 'strength') && arg) return `#${name}`; // block page, new block, finished run → mode home
+  return PARENT[name] || null;
+}
+document.addEventListener('click', (e) => {
+  const a = e.target.closest?.('a[href^="#"]');
+  if (!a || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
+  e.preventDefault();
+  nav(a.getAttribute('href'));
+});
+window.addEventListener('popstate', (e) => {
+  if (!e.state?.base) return;
+  const here = current || '#pull';
+  const up = parentOf(here);
+  if (!up && !backHook.fn) {
+    history.back(); // top level: leave the app
+    return;
+  }
+  history.pushState({ top: 1 }, '', here);
+  if (backHook.fn?.()) return;
+  if (up) nav(up);
+});
+
 // ---- boot --------------------------------------------------------------------------------------
 async function boot() {
   document.documentElement.dataset.version = APP_VERSION;
@@ -147,10 +177,16 @@ async function boot() {
     settings.set('simulator', simParam !== '0');
     history.replaceState(null, '', location.pathname + location.hash);
   }
+  // [base, screen] history stack for the back button (see above).
+  if (!history.state?.top) {
+    const start = location.hash || '#pull';
+    history.replaceState({ base: 1 }, '', '#pull');
+    history.pushState({ top: 1 }, '', start);
+  }
   if (settings.get('simulator')) source.startSim();
   else if (support.ok) source.resume();
 
-  if (!support.ok && !settings.get('simulator') && !settings.get('setupSeen')) location.hash = '#setup';
+  if (!support.ok && !settings.get('simulator') && !settings.get('setupSeen')) nav('#setup');
   route();
   renderChip();
   await recoverInterrupted();
