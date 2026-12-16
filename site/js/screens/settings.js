@@ -78,22 +78,20 @@ function rehabGroup(refresh) {
 
 // ---- Max strength (STRENGTH_INFERRED) -----------------------------------------------------------
 const STRENGTH_ROWS = [
-  ['handStep', 'Step between sets, one hand', (v) => `${v} kg`, "The book's step is 4.5 kg for two hands (p. 115). Both-hands blocks always use 4.5 kg."],
-  ['handRaise', 'Raise per session, one hand', (v) => `${v} kg`, "When every rep of a grip was done. The book's is 2.5 kg for two hands (p. 115)."],
-  ['startPct', 'First baseline, % of Pull max', (v) => `${v} %`, 'Suggested on the new block form. The book: set it by trial and error, start too light (p. 115).'],
+  ['hangRest', 'Rest between pulls', (v) => `${v} s`, 'Within a ladder. The method allows 10 to 60 s.'],
+  ['startPct', 'Suggested load, % of Pull max', (v) => `${v} %`, 'On the new block form. Aim for a load you could hold for about 10 to 12 s.'],
   ['tolPct', 'At target from', (v) => `− ${v} %`, 'Pulling over the target is fine.'],
-  ['hitPct', 'Rep counts as done', (v) => `${v} %`, 'Share of the pull spent at or above target.'],
-  ['dropPct', 'Drop if fewer reps done than', (v) => `${v} %`, 'Of the planned reps on a grip. Otherwise the target repeats.'],
-  ['switchRest', 'Shortest left-right rest', (v) => `${v} s`, 'Each hand still gets about 3 min between its own sets (p. 148).'],
+  ['hitPct', 'Pull counts as done', (v) => `${v} %`, 'Share of the pull at or above target, after the first second.'],
+  ['switchRest', 'Shortest left-right rest', (v) => `${v} s`, 'Each hand still gets about 3 min between its own ladders.'],
 ];
 function strengthGroup(refresh) {
   const o = settings.strengthOptions();
-  return group('strength', 'Max strength', 'Info page, steps, when a rep counts',
-    row('Info page before each session', toggle(!settings.get('strengthInfoHidden'), (v) => settings.set('strengthInfoHidden', !v), 'Info page before each session'), 'Warm-up, effort and safety on one page. Always under the ⓘ button.'),
-    h('p', { class: 'set-sub wide' }, 'These are judgement calls, not numbers from the book. Each session saves the values it used.'),
+  return group('strength', 'Max strength', 'Info page, rests, when a pull counts',
+    row('Info page before each session', toggle(!settings.get('strengthInfoHidden'), (v) => settings.set('strengthInfoHidden', !v), 'Info page before each session'), 'How the ladders work, warm-up and safety on one page. Always under the ⓘ button.'),
+    h('p', { class: 'set-sub wide' }, 'Rest between pulls is from the method; the others are judgement calls. Each session saves the values it used.'),
     STRENGTH_ROWS.map(([k, label, format, sub]) => row(label, stepper(o[k], { ...STRENGTH_INFERRED[k], format }, (v) => settings.setStrength(k, v)), sub)),
     h('button', { class: 'link-btn', onclick: () => { settings.set('strength', {}); refresh('Strength defaults restored'); } },
-      `Restore strength defaults (+${STRENGTH_DEFAULTS.handStep} kg steps, ${STRENGTH_DEFAULTS.hitPct} % at target)`));
+      `Restore strength defaults (${STRENGTH_DEFAULTS.hangRest} s rests, ${STRENGTH_DEFAULTS.startPct} % of max)`));
 }
 
 // ---- Debug -------------------------------------------------------------------------------------

@@ -1,8 +1,8 @@
-// Max strength: the book's hangboard strength routines (The Rock Climber's Training Manual, Anderson, ch. 6), run on
-// the scale as a block of sessions one every 3rd day. All numbers live in STRENGTH_DEFAULTS (core.js).
+// Max strength: Steve Bechtel's 3-6-9 ladders on the scale, as a 4-week block of sessions twice a week.
+// All numbers live in STRENGTH_DEFAULTS (core.js); see METHODS.md → Max strength.
 import {
-  STRENGTH_ROUTINES, STRENGTH_HANDS, phaseAt, repWindow, analyzeStrengthSet, strengthPlan, strengthSessionLength, strengthProgress,
-  strengthStart, strengthBand, strengthSteps, planSessions, sessionCalendar, timeInBand, daysBetween, localISO, recordsToCSV,
+  STRENGTH_HANDS, STRENGTH_SOURCE, phaseAt, repWindow, analyzeStrengthSet, strengthPlan, strengthSessionLength, strengthSummary, strengthWeek,
+  strengthSessions, strengthStart, strengthBand, planSessions, sessionCalendar, timeInBand, daysBetween, localISO, recordsToCSV,
 } from '../core.js';
 import { source, now } from '../source.js';
 import { settings, db, newId } from '../store.js';
@@ -14,44 +14,29 @@ import { exportPayload, stamp } from './history.js';
 const STEADY_NEEDED = 10;
 const HANDS = { L: 'Left', R: 'Right', B: 'Both hands' };
 const handName = (x) => (x === 'B' ? 'Both hands' : `${HANDS[x]} hand`);
-const DEFAULT_GRIP = '20 mm edge, half crimp';
-const ACTION = { raise: 'Raise', repeat: 'Repeat', drop: 'Drop', skip: 'Not done' };
-
-// ---- the book's text ---------------------------------------------------------------------------
-const BOOK = "The Rock Climber's Training Manual";
-const WHO = {
-  beginner: 'New to hangboard training. Move up after 1 to 3 cycles (p. 118).',
-  intermediate: 'Some hangboard experience and at least a year of focused training, or you climb 5.12 (p. 121).',
-  advanced: 'Two or more years of hangboarding, or you climb 5.13 (p. 121).',
-};
-const EFFORT = {
-  // How hard each set should feel (p. 118). Written for the advanced routine; the intermediate's two sets follow the first two.
-  0: 'Set 1: about 80 % effort. Hard, but fully in control (p. 118).',
-  1: 'Set 2: starts easy, the last 2 or 3 reps are very hard. Once in a while you won\'t finish them (p. 118).',
-  2: 'Set 3: full effort. The last 2 reps should feel in doubt. Don\'t let go suddenly at the end (p. 118).',
-};
-const REST_DAYS = 'Two full rest days between sessions, with no other climbing or finger training. Light aerobic exercise is fine (p. 126).';
+// The source's grips, in its order: finish all ladders on one grip before the next.
+const DEFAULT_GRIPS = ['Open hand', 'Full crimp', 'Half crimp'];
+const REST_DAYS = 'Two sessions a week, with rest days between. No other hard finger training on rest days.';
 
 function infoBody() {
   const sec = (title, ...items) => h('section', { class: 'info-sec' }, h('h2', {}, title), h('ul', {}, items.map((x) => h('li', {}, x))));
   return h('div', { class: 'safety rehab-info' },
+    sec('How it works',
+      'A ladder is a 3 s, 6 s and 9 s pull, with 30 s rest between them. About 3 minutes between ladders.',
+      'Week 1: 3 ladders per grip. Week 2: 4. Week 3: 5. Week 4: 3 ladders, each with an extra 12 s pull. Then retest.',
+      'The load stays the same for the whole block: add ladders before adding weight. Pick a load you could hold for about 10 to 12 seconds when fresh.'),
     sec('Warm up first',
-      'At least 20 minutes of easy climbing or ARC, through every grip you\'ll train (p. 118). The Warm-up tab works too.',
-      'Start the session within 30 minutes of warming up (p. 118).'),
+      'Warm up well before the first ladder. The Warm-up tab works for this.'),
     sec('During the session',
-      'Load smoothly, with no jerky moves (p. 115). Hold the target for the whole pull: the scale checks each rep.',
-      'Pulling harder than the target is fine. Each session should be a little harder than the last (p. 118).',
-      'Breathe steadily during each pull and take a few deep breaths before each set (p. 118).',
-      'Avoid the closed crimp unless you are very well trained and accept the risk (p. 116).'),
-    sec('Afterwards',
-      'Refuel, then 2 to 6 supplemental exercises, 2 to 4 sets each (p. 119, 123).',
-      REST_DAYS),
+      'Load smoothly, with no jerky moves. The scale checks each pull, after a second to load up.',
+      'Pulling harder than the target is fine.',
+      'Use only grips you know well and that are pain-free. The full crimp loads the finger joints hard: leave it out if in doubt.'),
     sec('Safety',
-      'Start too light rather than too heavy. Too much load can hurt you (p. 115).',
-      'Stop and rest if you notice sharp pain, swelling or aches that last many hours after a session (p. 77, 177).',
-      'This follows the general guidance in the book. It is not medical advice.'));
+      'Stop if you notice sharp pain, swelling, or aches that last many hours after a session.',
+      'If the combined training load gets too high, take a break after a couple of blocks.',
+      'This is a training method, not medical advice.'));
 }
-const showInfo = () => sheet({ title: 'Max strength: read before you start', body: infoBody(), buttons: [{ label: 'Close', value: true, kind: 'primary' }] });
+const showInfo = () => sheet({ title: '3-6-9 ladders: read before you start', body: infoBody(), buttons: [{ label: 'Close', value: true, kind: 'primary' }] });
 const infoButton = () => h('button', { class: 'info-btn', 'aria-label': 'Max strength information', onclick: () => showInfo() }, icon('info', 20));
 
 // ---- small helpers -----------------------------------------------------------------------------
@@ -72,11 +57,9 @@ const put = (el, ...xs) => el.append(...xs.flat().filter((x) => x != null && x !
 const field = (label, input, extra) => h('label', { class: 'form-row' }, h('span', { class: 'form-label' }, label), input, extra || null);
 const handsOf = (hands) => (hands === 'B' ? ['B'] : ['L', 'R']);
 const planFor = (block, opts = settings.strengthOptions()) => planSessions({ startDate: block.meta.startDate, done: block.log.map((e) => e.date), today: today() }, { sessions: block.meta.sessions, spacingDays: opts.spacingDays });
-const blockTitle = (b) => `${STRENGTH_ROUTINES[b.meta.level]?.label || ''} strength`;
-const routineLine = (level) => {
-  const R = STRENGTH_ROUTINES[level];
-  return `${R.sets.map((s) => s.reps).join(', ')} reps, ${R.work} s on / ${R.rest} s off`;
-};
+const blockTitle = () => '3-6-9 ladders';
+const legacy = (b) => !!b.meta?.level; // 1.4.0 blocks used the book's routines, which were replaced
+const weekLine = (wk) => `Week ${wk.week + 1}: ${wk.ladders} ladders of ${wk.hangs.join('-')} s`;
 
 async function loadBlocks() {
   return (await db.all()).filter((r) => r.type === 'strength-block');
@@ -143,24 +126,24 @@ function homeView(view) {
     h('header', { class: 'screen-head' },
       h('a', { class: 'back-btn', href: '#train' }, '‹ Train'),
       h('h1', {}, 'Max strength', infoButton()),
-      h('p', { class: 'lede' }, 'A strength phase on the scale, using the hangboard strength routines in ', h('i', {}, BOOK), '. One session every 3rd day, with the target raised as you get stronger.')),
+      h('p', { class: 'lede' }, `${STRENGTH_SOURCE}: 3, 6 and 9 s pulls at a load you could hold for about 10 to 12 s. A 4-week block, twice a week.`)),
     list,
     h('a', { class: 'btn primary wide', href: '#strength/new' }, 'New block'),
   );
   loadBlocks().then((blocks) => {
     if (!blocks.length) {
       list.replaceChildren(h('div', { class: 'rehab-intro' },
-        h('p', {}, 'Pick a routine: Beginner (1 set of 6 × 10 s), Intermediate (7 then 6 reps of 7 s) or Advanced (7, 6 then 5 reps of 7 s, each set heavier) (p. 118–122).'),
-        h('p', { class: 'muted' }, '5 to 10 sessions make a strength phase: 5 to 7 for less-trained climbers, at least 8 for experienced ones (p. 127).')));
+        h('p', {}, 'Week 1: 3 ladders per grip. Week 2: 4. Week 3: 5. Week 4: 3 ladders with an extra 12 s pull, then retest.'),
+        h('p', { class: 'muted' }, 'The load stays the same for the block. Add ladders before adding weight.')));
       return;
     }
     list.replaceChildren(...blocks.map((b) => {
       const plan = planFor(b);
-      const status = b.status === 'complete' ? h('span', { class: 'tag ok' }, 'Complete') : h('span', { class: 'tag' }, `${b.log.length} of ${b.meta.sessions}`);
-      const sub = b.status === 'active' ? `Next: ${fmtDate(plan.nextDate)} (${relDay(plan.nextDate)})` : `Finished ${fmtDate(b.log[b.log.length - 1]?.date || b.meta.startDate)}`;
+      const status = legacy(b) ? h('span', { class: 'tag' }, 'Old routine') : b.status === 'complete' ? h('span', { class: 'tag ok' }, 'Complete') : h('span', { class: 'tag' }, `${b.log.length} of ${b.meta.sessions}`);
+      const sub = legacy(b) ? 'Replaced by the ladders' : b.status === 'active' ? `Next: ${fmtDate(plan.nextDate)} (${relDay(plan.nextDate)})` : `Finished ${fmtDate(b.log[b.log.length - 1]?.date || b.meta.startDate)}`;
       return h('a', { class: 'h-item', href: `#strength/${b.id}` },
-        h('div', { class: 'h-kind strength' }, (STRENGTH_ROUTINES[b.meta.level]?.label || '?')[0]),
-        h('div', { class: 'h-main' }, h('div', { class: 'h-title' }, blockTitle(b), status), h('div', { class: 'h-sub' }, [b.meta.grips.map((g) => g.name).join(', '), sub].join(' · '))),
+        h('div', { class: 'h-kind strength' }, b.meta.hands === 'B' ? 'B' : 'LR'),
+        h('div', { class: 'h-main' }, h('div', { class: 'h-title' }, legacy(b) ? 'Strength (old)' : blockTitle(b), status), h('div', { class: 'h-sub' }, [b.meta.grips.map((g) => g.name).join(', '), sub].join(' · '))),
         icon('chevron', 20));
     }));
   });
@@ -170,16 +153,12 @@ function homeView(view) {
 // ---- new block form ----------------------------------------------------------------------------
 let draft = null;
 function freshDraft(from) {
-  const level = from?.meta.level || 'intermediate';
   return {
-    level,
     hands: from?.meta.hands || 'LR',
-    sessions: from?.meta.sessions || STRENGTH_ROUTINES[level].sessions,
     startDate: today(),
-    // The book: go back near baseline at the start of each strength phase (p. 115).
-    grips: from ? from.meta.grips.map((g) => ({ name: g.name, targets: { ...g.start } })) : [{ name: DEFAULT_GRIP, targets: {} }],
+    // Retest after week 4: the form suggests loads from your latest Pull max again.
+    grips: from && !legacy(from) ? from.meta.grips.map((g) => ({ name: g.name, targets: { ...g.targets } })) : DEFAULT_GRIPS.map((name) => ({ name, targets: {} })),
     previousId: from?.id || null,
-    sessionsTouched: !!from,
   };
 }
 
@@ -200,28 +179,22 @@ function newBlockView(view) {
   const opts = settings.strengthOptions();
   let maxes = {};
   const gripsEl = h('div', { class: 'grip-list' });
-  const levelNote = h('p', { class: 'form-note' });
-  const stepNote = h('p', { class: 'form-note' });
+  const handNote = h('p', { class: 'form-note' });
   const lengthNote = h('p', { class: 'form-note' });
-  const sessionsWrap = h('div');
   const startDate = h('input', { class: 'field', type: 'date', value: d.startDate });
   startDate.addEventListener('input', () => (d.startDate = startDate.value));
-
-  function renderSessions() {
-    sessionsWrap.replaceChildren(stepper(d.sessions, { min: opts.minSessions, max: opts.maxSessions, step: 1, format: (v) => `${v} sessions` }, (v) => { d.sessions = v; d.sessionsTouched = true; }));
-  }
 
   function renderGrips() {
     const hands = handsOf(d.hands);
     gripsEl.replaceChildren(...d.grips.map((g, gi) => {
-      const name = h('input', { class: 'field', type: 'text', value: g.name, placeholder: 'e.g. 20 mm edge, half crimp', autocomplete: 'off' });
+      const name = h('input', { class: 'field', type: 'text', value: g.name, placeholder: 'e.g. Half crimp', autocomplete: 'off' });
       name.addEventListener('input', () => (g.name = name.value));
       const inputs = hands.map((hd) => {
         const el = h('input', { class: 'field', type: 'number', inputmode: 'decimal', step: '0.5', min: '1', placeholder: 'kg', value: g.targets[hd] ?? '' });
         el.addEventListener('input', () => { g.targets[hd] = num(el.value); });
         const m = maxes[hd];
         const s = m ? strengthStart(m.peak, opts) : null;
-        return h('label', { class: 'form-row' }, h('span', { class: 'form-label' }, `${handName(hd)}: baseline, kg`), el,
+        return h('label', { class: 'form-row' }, h('span', { class: 'form-label' }, `${handName(hd)}: load, kg`), el,
           s ? h('button', { type: 'button', class: 'link-btn', onclick: () => { g.targets[hd] = s; el.value = s; } }, `Use ${kg(s)}: ${opts.startPct} % of your best ${hd === 'B' ? 'two-hand' : HANDS[hd].toLowerCase()} pull (${kg(m.peak)})`) : null);
       });
       return h('div', { class: 'grip-card' },
@@ -233,28 +206,24 @@ function newBlockView(view) {
   }
 
   function update() {
-    const R = STRENGTH_ROUTINES[d.level];
-    levelNote.textContent = `${routineLine(d.level)}, 3 min between sets. ${WHO[d.level]}`;
-    const { step } = strengthSteps(d.hands, opts);
-    stepNote.textContent = R.sets.length > 1
-      ? (d.hands === 'B' ? `Each set is ${step} kg heavier than the last (p. 115).` : `Each set is ${step} kg heavier than the last, per hand (Inferred: the book's step is 4.5 kg for two hands, p. 115). Left and right run back to back, so each hand rests about 3 min between its own sets.`)
-      : (d.hands === 'B' ? '' : 'Left and right run back to back, so each hand rests about 3 min between its own sets.');
-    stepNote.hidden = !stepNote.textContent;
-    const len = strengthSessionLength(strengthPlan({ level: d.level, hands: d.hands, grips: d.grips.map((g) => ({ ...g, targets: Object.fromEntries(handsOf(d.hands).map((x) => [x, 10])) })) }, opts), opts);
-    lengthNote.textContent = `About ${Math.round(len / 60)} minutes of hangs and rests per session, after your warm-up.`;
+    handNote.textContent = d.hands === 'B' ? '' : 'Left and right ladders run back to back, so each hand rests about 3 min between its own ladders.';
+    handNote.hidden = !handNote.textContent;
+    const fake = d.grips.map((g) => ({ ...g, targets: Object.fromEntries(handsOf(d.hands).map((x) => [x, 10])) }));
+    const mins = (i) => Math.round(strengthSessionLength(strengthPlan({ index: i, hands: d.hands, grips: fake }, opts), opts) / 60);
+    lengthNote.textContent = `Sessions take about ${mins(0)} minutes in week 1 and ${mins(4)} minutes in week 3, after your warm-up.`;
   }
 
   async function submit(e) {
     e.preventDefault();
     const hands = handsOf(d.hands);
-    const grips = d.grips.map((g) => ({ name: (g.name || '').trim() || DEFAULT_GRIP, targets: Object.fromEntries(hands.map((x) => [x, num(g.targets[x])])) }));
-    if (grips.some((g) => hands.some((x) => !(g.targets[x] > 0)))) return toast('Set a baseline in kg for every grip and hand.', 3000);
+    const grips = d.grips.map((g) => ({ name: (g.name || '').trim() || 'Grip', targets: Object.fromEntries(hands.map((x) => [x, num(g.targets[x])])) }));
+    if (grips.some((g) => hands.some((x) => !(g.targets[x] > 0)))) return toast('Set a load in kg for every grip and hand.', 3000);
     const block = {
       id: newId('strength'),
       type: 'strength-block',
       status: 'active',
       createdAt: Date.now(),
-      meta: { level: d.level, hands: d.hands, sessions: d.sessions, startDate: d.startDate || today(), grips: grips.map((g) => ({ ...g, start: { ...g.targets } })) },
+      meta: { protocol: '3-6-9', hands: d.hands, sessions: strengthSessions(opts), startDate: d.startDate || today(), grips: grips.map((g) => ({ ...g, start: { ...g.targets } })) },
       previousBlockId: d.previousId,
       log: [],
       events: [],
@@ -267,26 +236,18 @@ function newBlockView(view) {
   put(view,
     h('header', { class: 'screen-head' },
       h('a', { class: 'back-btn', href: '#strength', onclick: () => (draft = null) }, '‹ Max strength'),
-      h('h1', {}, d.previousId ? 'Another block' : 'New strength block', infoButton()),
-      h('p', { class: 'lede' }, 'One session every 3rd day (p. 126).')),
+      h('h1', {}, d.previousId ? 'Next block' : 'New ladder block', infoButton()),
+      h('p', { class: 'lede' }, `${strengthSessions(opts)} sessions over 4 weeks, twice a week.`)),
     h('form', { class: 'form', onsubmit: submit },
-      h('div', { class: 'form-row' }, h('span', { class: 'form-label' }, 'Routine'),
-        segmented(Object.entries(STRENGTH_ROUTINES).map(([value, r]) => ({ label: r.label, value })), d.level, (v) => {
-          d.level = v;
-          if (!d.sessionsTouched) { d.sessions = STRENGTH_ROUTINES[v].sessions; renderSessions(); }
-          update();
-        }), levelNote),
       h('div', { class: 'form-row' }, h('span', { class: 'form-label' }, 'Hands'),
-        segmented(Object.entries(STRENGTH_HANDS).map(([value, label]) => ({ label, value })), d.hands, (v) => { d.hands = v; renderGrips(); }), stepNote),
-      h('div', { class: 'form-row' }, h('span', { class: 'form-label' }, 'Grips and baselines'),
-        h('p', { class: 'form-note' }, "Baseline is the first set's target. It should leave the last reps of the last set in doubt (p. 118, 121). Set it by trial and error, and start too light rather than too heavy (p. 115). Use the same grips every session (p. 115)."),
+        segmented(Object.entries(STRENGTH_HANDS).map(([value, label]) => ({ label, value })), d.hands, (v) => { d.hands = v; renderGrips(); }), handNote),
+      h('div', { class: 'form-row' }, h('span', { class: 'form-label' }, 'Grips and loads'),
+        h('p', { class: 'form-note' }, d.previousId ? 'Retest each grip on the Pull screen first, then use the suggested loads, or keep last block\'s.' : 'Pick a load you could hold for about 10 to 12 seconds when fresh. It stays the same for the whole block.'),
         gripsEl),
-      h('div', { class: 'form-row' }, h('span', { class: 'form-label' }, 'Sessions in the block'), sessionsWrap,
-        h('p', { class: 'form-note' }, '5 to 7 for less-trained climbers, at least 8 for experienced ones (p. 127).'), lengthNote),
+      lengthNote,
       field('Start date', startDate),
       h('button', { class: 'btn primary wide', type: 'submit' }, 'Create block')),
   );
-  renderSessions();
   renderGrips();
   recentMax().then((m) => { maxes = m; renderGrips(); });
   return null;
@@ -300,13 +261,13 @@ function blockView(view, id) {
     const m = block.meta;
     const sessions = all.filter((r) => r.type === 'strength-session' && r.blockId === id).sort((a, b) => a.createdAt - b.createdAt);
     const plan = planFor(block, opts);
-    const cal = sessionCalendar(plan, m.startDate, today(), 0);
+    const cal = sessionCalendar(plan, m.startDate, today(), 28);
     const hands = handsOf(m.hands);
 
     const head = h('header', { class: 'screen-head' },
       h('a', { class: 'back-btn', href: '#strength' }, '‹ Max strength'),
-      h('h1', {}, blockTitle(block), infoButton()),
-      h('p', { class: 'lede' }, [routineLine(m.level), STRENGTH_HANDS[m.hands].toLowerCase(), `started ${fmtDate(m.startDate)}`].join(' · ')));
+      h('h1', {}, legacy(block) ? 'Strength (old routine)' : blockTitle(block), infoButton()),
+      h('p', { class: 'lede' }, [STRENGTH_HANDS[m.hands].toLowerCase(), m.grips.map((g) => g.name).join(', '), `started ${fmtDate(m.startDate)}`].join(' · ')));
 
     const strip = h('div', { class: 'cal-strip', role: 'list', 'aria-label': 'Block calendar' },
       cal.map((c) => h('div', { class: `cal-day ${c.state}${c.today ? ' today' : ''}`, role: 'listitem', title: `${fmtDate(c.date)}: ${c.state}` },
@@ -314,32 +275,35 @@ function blockView(view, id) {
         c.session != null ? h('span', { class: 'cal-s' }, `S${c.session + 1}`) : null)));
 
     let main;
-    if (block.status === 'complete') {
+    if (legacy(block)) {
+      main = h('div', { class: 'stop-card' }, h('h2', {}, 'Replaced'), h('p', {}, 'This block used the earlier routines, which have been replaced by 3-6-9 ladders. Its sessions are still in History. Start a new block for the ladders.'),
+        h('a', { class: 'btn primary wide', href: '#strength/new' }, 'New block'));
+    } else if (block.status === 'complete') {
       main = endOfBlock(block);
     } else {
-      // Today's baselines: from the progression, adjustable here (the book: adjust the load so each session reaches the same effort, p. 118).
+      const wk = strengthWeek(plan.nextIndex, opts);
+      // The load is fixed for the block, but adjustable here if a grip is clearly too easy or too hard.
       const chosen = m.grips.map((g) => ({ ...g.targets }));
       const rows = m.grips.map((g, gi) => h('div', { class: 'grip-today' },
         h('div', { class: 'stat-label' }, g.name),
-        hands.map((hd) => h('div', { class: 'grip-hand' }, h('span', { class: 'muted small' }, hands.length > 1 ? HANDS[hd] : 'Baseline'),
+        hands.map((hd) => h('div', { class: 'grip-hand' }, h('span', { class: 'muted small' }, hands.length > 1 ? HANDS[hd] : 'Load'),
           stepper(chosen[gi][hd], { min: opts.minTarget, max: 300, step: 0.5, format: (v) => `${force(v)} ${unit()}` }, (v) => { chosen[gi][hd] = Math.round(v * 10) / 10; })))));
       main = h('div', { class: 'today-card' },
         h('div', { class: 'today-top' },
-          h('div', {}, h('div', { class: 'stat-label' }, `Session ${plan.nextIndex + 1} of ${m.sessions}`),
+          h('div', {}, h('div', { class: 'stat-label' }, `Session ${plan.nextIndex + 1} of ${m.sessions} · ${weekLine(wk)}`),
             h('div', { class: 'today-date' }, plan.nextDate === today() ? 'Today' : fmtDate(plan.nextDate), h('small', {}, plan.nextDate === today() ? '' : ` ${relDay(plan.nextDate)}`)))),
         rows,
-        STRENGTH_ROUTINES[m.level].sets.length > 1 ? h('p', { class: 'muted small center' }, `Baseline is set 1. Later sets add ${strengthSteps(m.hands, opts).step} kg each.`) : null,
+        wk.testWeek ? h('p', { class: 'muted small center' }, 'Last week: 3 ladders, each with an extra 12 s pull. Retest after it.') : null,
         plan.missed.length ? h('p', { class: 'form-warn' }, `The planned day (${fmtDate(plan.missed[0])}) has passed. The rest of the block is planned from your next session.`) : null,
-        h('button', { class: 'btn primary wide start-btn', onclick: () => startSession(block, chosen) }, plan.tooSoon ? 'Start session (early)' : 'Start session'),
-        plan.restDays != null ? h('p', { class: 'muted small center' }, `${plan.restDays} full rest day${plan.restDays === 1 ? '' : 's'} since the last session. The plan uses ${opts.spacingDays - 1}.`) : null);
+        h('button', { class: 'btn primary wide start-btn', onclick: () => startSession(block, chosen) }, plan.tooSoon ? 'Start session (early)' : 'Start session'));
     }
 
-    const logTable = block.log.length
+    const logTable = block.log.length && !legacy(block)
       ? h('table', { class: 'rep-table log-table' },
-        h('thead', {}, h('tr', {}, ['#', 'Date', 'Grip', 'Hand', 'Base', 'Reps', 'Next'].map((c) => h('th', {}, c)))),
-        h('tbody', {}, block.log.flatMap((e) => e.grips.map((g, k) => h('tr', { class: g.action === 'drop' ? 'bad' : '', onclick: () => (location.hash = `#strength-session/${e.sessionId}`) },
-          h('td', {}, k ? '' : e.index + 1), h('td', {}, k ? '' : fmtDate(e.date, { day: 'numeric', month: 'short' })), h('td', {}, m.grips[g.grip]?.name?.split(',')[0] || g.grip + 1),
-          h('td', {}, g.hand), h('td', {}, force(g.base)), h('td', {}, `${g.repsHit}/${g.planned}`), h('td', {}, `${ACTION[g.action]} ${force(g.next)}`))))))
+        h('thead', {}, h('tr', {}, ['#', 'Date', 'Week', 'Grip', 'Hand', 'Load', 'Pulls'].map((c) => h('th', {}, c)))),
+        h('tbody', {}, block.log.flatMap((e) => (e.grips || []).map((g, k) => h('tr', { class: g.repsHit < g.planned ? 'bad' : '', onclick: () => (location.hash = `#strength-session/${e.sessionId}`) },
+          h('td', {}, k ? '' : e.index + 1), h('td', {}, k ? '' : fmtDate(e.date, { day: 'numeric', month: 'short' })), h('td', {}, k ? '' : (e.week ?? 0) + 1),
+          h('td', {}, m.grips[g.grip]?.name || g.grip + 1), h('td', {}, g.hand), h('td', {}, force(g.target)), h('td', {}, `${g.repsHit}/${g.planned}`))))))
       : null;
     const others = sessions.filter((s) => !block.log.some((e) => e.sessionId === s.id));
 
@@ -347,13 +311,15 @@ function blockView(view, id) {
     put(view,
       head,
       main,
-      h('h2', { class: 'chart-title' }, 'Calendar'),
-      h('p', { class: 'chart-legend cal-legend' }, h('i', { class: 'lg cal-done' }), 'done', h('i', { class: 'lg cal-next' }), 'next', h('i', { class: 'lg cal-planned' }), 'planned', h('i', { class: 'lg cal-missed' }), 'missed'),
-      strip,
-      h('ul', { class: 'checklist' }, h('li', {}, REST_DAYS)),
+      legacy(block) ? null : [
+        h('h2', { class: 'chart-title' }, 'Calendar'),
+        h('p', { class: 'chart-legend cal-legend' }, h('i', { class: 'lg cal-done' }), 'done', h('i', { class: 'lg cal-next' }), 'next', h('i', { class: 'lg cal-planned' }), 'planned', h('i', { class: 'lg cal-missed' }), 'missed'),
+        strip,
+        h('ul', { class: 'checklist' }, h('li', {}, REST_DAYS)),
+      ],
       logTable ? h('h2', { class: 'chart-title' }, 'Sessions') : null,
       logTable,
-      others.length ? h('div', { class: 'other-sessions' }, h('p', { class: 'muted small' }, "Sessions that didn't count (stopped before any rep, or interrupted):"),
+      others.length && !legacy(block) ? h('div', { class: 'other-sessions' }, h('p', { class: 'muted small' }, "Sessions that didn't count (stopped before any pull, or interrupted):"),
         others.map((s) => h('a', { class: 'link-btn', href: `#strength-session/${s.id}` }, `${dateTime(s.createdAt)}: ${s.status}`))) : null,
       h('div', { class: 'export-bar' },
         h('button', { class: 'btn ghost', onclick: () => shareFile(`force-strength-${stamp()}.json`, exportPayload([block, ...sessions]), 'application/json') }, icon('share', 18), 'JSON'),
@@ -372,22 +338,19 @@ function blockView(view, id) {
 
 function endOfBlock(block) {
   const m = block.meta;
-  const hands = handsOf(m.hands);
-  const rows = m.grips.flatMap((g) => hands.map((hd) => {
-    const from = g.start?.[hd];
-    const to = g.targets[hd];
-    const gain = from > 0 ? Math.round(((to - from) / from) * 100) : null;
-    return h('tr', {}, h('td', {}, g.name), h('td', {}, hd), h('td', {}, force(from)), h('td', {}, force(to)), h('td', {}, gain == null ? '—' : `${gain > 0 ? '+' : ''}${gain} %`));
-  }));
+  const last = block.log[block.log.length - 1];
+  const rows = (last?.grips || []).map((g) => h('tr', {}, h('td', {}, m.grips[g.grip]?.name), h('td', {}, g.hand), h('td', {}, force(g.target)), h('td', {}, `${g.repsHit}/${g.planned}`)));
   return h('div', { class: 'eob' },
     h('h2', {}, 'Block complete'),
-    h('p', { class: 'lede' }, `${block.log.length} sessions. Baselines at the start and for the next session:`),
-    h('table', { class: 'rep-table' }, h('thead', {}, h('tr', {}, ['Grip', 'Hand', 'Start', 'Now', 'Change'].map((c) => h('th', {}, c)))), h('tbody', {}, rows)),
+    h('p', { class: 'lede' }, `${block.log.length} sessions. The last session:`),
+    h('table', { class: 'rep-table' }, h('thead', {}, h('tr', {}, ['Grip', 'Hand', 'Load', 'Pulls done'].map((c) => h('th', {}, c)))), h('tbody', {}, rows)),
     h('div', { class: 'next-steps' },
-      h('h3', {}, 'What next'),
-      h('p', {}, 'The book follows the strength phase with a power phase (p. 126–127). Gains from strength training level off within a few weeks (p. 108).'),
-      h('p', {}, 'At the start of the next strength phase, go back to near your starting baselines and build up again (p. 115).')),
-    h('button', { class: 'btn primary wide', onclick: () => { draft = freshDraft(block); location.hash = '#strength/new'; } }, 'Start another block'));
+      h('h3', {}, 'Retest'),
+      h('p', {}, 'Retest each grip under the same conditions: measure it on the Pull screen, then start the next block. The form suggests new loads from your latest pulls.'),
+      h('p', {}, 'Expect the load to go up by a few per cent of body weight over a block. If the combined training load gets too high, take a break after a couple of blocks.')),
+    h('div', { class: 'export-bar' },
+      h('a', { class: 'btn ghost', href: '#pull' }, 'Retest on Pull'),
+      h('button', { class: 'btn primary', onclick: () => { draft = freshDraft(block); location.hash = '#strength/new'; } }, 'Next block')));
 }
 
 // =================================================================================================
@@ -398,7 +361,7 @@ async function startSession(block, chosen) {
   const plan = planFor(block, opts);
   if (plan.tooSoon) {
     const body = block.log.length
-      ? `Only ${plan.restDays} full rest day${plan.restDays === 1 ? '' : 's'} since the last session. The book uses 2 full rest days, because a hangboard session tires your fingers far more than you feel (p. 126).`
+      ? `Only ${plan.restDays} full rest day${plan.restDays === 1 ? '' : 's'} since the last session. The plan is two sessions a week, with rest days between.`
       : `This block starts on ${fmtDate(block.meta.startDate)}.`;
     const go = await sheet({ title: 'Too soon', body, buttons: [{ label: 'Wait', value: false, kind: 'primary' }, { label: 'Start anyway', value: true }] });
     if (!go) return;
@@ -414,7 +377,8 @@ async function startSession(block, chosen) {
     index: block.log.length,
     grips,
     suggested: block.meta.grips.map((g) => ({ ...g.targets })),
-    plan: strengthPlan({ level: block.meta.level, hands: block.meta.hands, grips }, opts),
+    week: strengthWeek(block.log.length, opts),
+    plan: strengthPlan({ index: block.log.length, hands: block.meta.hands, grips }, opts),
     record: null,
     setIdx: 0,
     live: null,
@@ -436,7 +400,8 @@ function lockAndCreate() {
     blockId: b.id,
     sessionIndex: run.index,
     early: run.early,
-    level: b.meta.level,
+    protocol: '3-6-9',
+    week: run.week.week,
     hands: b.meta.hands,
     grips: run.grips,
     suggested: run.suggested,
@@ -468,7 +433,7 @@ function mountRunner(view) {
   return () => cleanup?.();
 }
 
-const itemLabel = (it) => `${it.gripName} · set ${it.set + 1} of ${it.sets}${it.hand === 'B' ? '' : ` · ${HANDS[it.hand]}`}`;
+const itemLabel = (it) => `${it.gripName} · ladder ${it.set + 1} of ${it.sets}${it.hand === 'B' ? '' : ` · ${HANDS[it.hand]}`}`;
 const stepHead = (title, lede, back) => h('header', { class: 'screen-head' },
   back || null,
   h('p', { class: 'step-kicker' }, `Session ${run.index + 1} · ${blockTitle(run.block)}`),
@@ -480,7 +445,7 @@ function infoView(view, go) {
   const hide = h('input', { type: 'checkbox' });
   hide.checked = !!settings.get('strengthInfoHidden');
   put(view,
-    stepHead('Before you start', `${run.plan.length} sets, about ${Math.round(strengthSessionLength(run.plan, run.opts) / 60)} minutes.`, cancelLink()),
+    stepHead('Before you start', `${weekLine(run.week)}. ${run.plan.length} ladders, about ${Math.round(strengthSessionLength(run.plan, run.opts) / 60)} minutes.`, cancelLink()),
     infoBody(),
     h('label', { class: 'dont-show' }, hide, h('span', {}, "Don't show this next time"), h('small', {}, 'It stays under the ⓘ button on the Max strength screens.')),
     h('div', { class: 'sticky-cta' }, h('button', { class: 'btn primary wide', onclick: () => { settings.set('strengthInfoHidden', hide.checked); go('preflight'); } }, 'Continue')),
@@ -495,7 +460,7 @@ function preflightView(view, go) {
   const gap = h('div', { class: 'kv' });
   const status = h('p', { class: 'signal-status' });
   const begin = () => { lockAndCreate(); startSet(); go('set'); };
-  const startBtn = h('button', { class: 'btn primary wide start-btn', disabled: true, onclick: begin }, 'Start first set');
+  const startBtn = h('button', { class: 'btn primary wide start-btn', disabled: true, onclick: begin }, 'Start first ladder');
   const anyway = h('button', { class: 'link-btn', hidden: true, onclick: begin }, 'Signal is uneven. Start anyway');
   const connectBtn = h('button', { class: 'btn ghost wide', onclick: () => connectScale() }, 'Connect scale');
   const openedAt = now();
@@ -540,7 +505,8 @@ function preflightView(view, go) {
 }
 
 // ---- timed set control -------------------------------------------------------------------------
-const pullsDone = (el, p) => Math.max(0, Math.min(p.reps, Math.floor((el - p.work) / (p.work + p.rest)) + 1));
+/** Pulls whose cue window has ended by elapsed time `el` (works for ladders' varying pull lengths). */
+const pullsDone = (el, p) => { let n = 0; while (n < p.reps && el >= repWindow(n, p).end) n++; return n; };
 
 function onSetSample(e) {
   const L = run?.live;
@@ -581,7 +547,7 @@ function startSet() {
     cancelAudio: settings.get('sound') ? scheduleCF(t0, protocol) : () => {},
   };
   source.simQuiet(false);
-  source.simStartStrength(t0, protocol, it.target, it.set === it.sets - 1);
+  source.simStartStrength(t0, protocol, it.target, it.set === it.sets - 1 && it.hand !== 'L');
   source.addEventListener('sample', onSetSample);
   document.addEventListener('visibilitychange', onVisibility);
   window.addEventListener('pagehide', onPageHide);
@@ -669,7 +635,7 @@ function setView(view, go) {
   const panel = h('div', { class: 'run-panel' }, gauge.el,
     h('div', { class: 'run-stats' },
       h('div', {}, h('span', {}, 'Target'), h('b', {}, force(it.target))),
-      h('div', {}, h('span', {}, 'At target, this rep'), bandEl),
+      h('div', {}, h('span', {}, 'At target, this pull'), bandEl),
       h('div', {}, h('span', {}, 'Now'), stateEl)));
   const abortBtn = holdButton('Hold to stop', 1500, () => finishSet('aborted'), 'abort');
   put(view,
@@ -701,7 +667,8 @@ function setView(view, go) {
     [...segs.children].forEach((s, i) => (s.className = i < doneReps ? 'done' : i === ph.rep && ph.phase === 'pull' ? 'now' : ''));
     segs.style.setProperty('--now', ph.phase === 'pull' ? ph.progress : 0);
     segs.setAttribute('aria-valuenow', doneReps);
-    repLabel.replaceChildren('Rep ', h('b', {}, ph.phase === 'countdown' ? 1 : Math.min(P.reps, ph.rep + 1)), ` / ${P.reps}`);
+    const cur = ph.phase === 'countdown' ? 0 : Math.min(P.reps - 1, ph.rep + (ph.phase === 'rest' ? 1 : 0));
+    repLabel.replaceChildren(h('b', {}, `${P.works ? P.works[cur] : P.work} s`), ` ${cur + 1}/${P.reps}`);
     const sig = source.signal();
     stale.className = `stale-ind ${sig.state}`;
     stale.textContent = sig.state === 'stale' ? `Signal ${sig.since.toFixed(1)} s` : sig.state === 'lost' ? `No signal ${Math.floor(sig.since)} s` : sig.state === 'live' ? 'Live' : 'Waiting';
@@ -718,8 +685,9 @@ function setView(view, go) {
     stateEl.className = `band-state ${pulling ? st : ''}`;
     if (pulling) {
       const ws = repWindow(ph.rep, P);
-      const recent = live.set.samples.slice(-150);
-      bandEl.textContent = el - ws.start > 0.5 ? `${Math.round(timeInBand(recent, ws.start, el, band.lo, Infinity) * 100)} %` : '—';
+      const from = ws.start + Math.min(run.opts.loadIn, (ws.end - ws.start) / 3);
+      const recent = live.set.samples.slice(-200);
+      bandEl.textContent = el - from > 0.3 ? `${Math.round(timeInBand(recent, from, el, band.lo, Infinity) * 100)} %` : '—';
     }
     raf = requestAnimationFrame(frame);
   };
@@ -743,7 +711,7 @@ function betweenView(view, go) {
   const timerEl = h('div', { class: 'rest-clock' });
   const skip = holdButton('Hold to skip rest', 1200, () => { run.restEnd = now(); });
   const endLink = h('button', { class: 'link-btn', onclick: async () => {
-    if (!(await confirmSheet('End the session here?', 'The remaining sets are skipped. Grips you finished still move on; the rest keep the same target.', 'End session'))) return;
+    if (!(await confirmSheet('End the session here?', 'The remaining ladders are skipped. The session still counts if you did at least one pull.', 'End session'))) return;
     run.record.endedEarly = true;
     run.ending = 'ended';
     go('between');
@@ -757,28 +725,25 @@ function betweenView(view, go) {
       nextBtn.textContent = saving ? 'Saving…' : 'Save session';
       nextBtn.disabled = saving;
     } else {
-      nextBtn.textContent = 'Start next set';
+      nextBtn.textContent = 'Start next ladder';
       nextBtn.disabled = restLeft > 0 || source.mode === 'none';
     }
     endLink.hidden = !!run.ending;
   };
 
   const repChips = h('div', { class: 'rep-chips' }, a.reps.map((r) => h('span', { class: `rep-chip ${r.hit ? 'hit' : 'miss'}`, title: r.flags.join(' ') },
-    h('b', {}, r.index + 1), `${Math.round(r.timeAtTarget * 100)}%`)));
-  const levelSets = STRENGTH_ROUTINES[run.block.meta.level].sets.length;
-  const effort = next && levelSets > 1 ? EFFORT[next.set] : null;
+    h('b', {}, `${r.work}s`), `${Math.round(r.timeAtTarget * 100)}%`)));
 
   put(view,
     h('header', { class: 'screen-head' },
-      h('p', { class: 'step-kicker' }, `Session ${run.index + 1} · set ${run.setIdx + 1} of ${run.plan.length}`),
-      h('h1', {}, set.status === 'aborted' ? 'Set stopped' : 'Set done'),
-      h('p', { class: 'lede' }, `${itemLabel(it)}: ${a.hits} of ${set.protocol.reps} reps at ${forceU(set.target)}.`)),
+      h('p', { class: 'step-kicker' }, `Session ${run.index + 1} · ladder ${run.setIdx + 1} of ${run.plan.length}`),
+      h('h1', {}, set.status === 'aborted' ? 'Ladder stopped' : 'Ladder done'),
+      h('p', { class: 'lede' }, `${itemLabel(it)}: ${a.hits} of ${set.protocol.reps} pulls at ${forceU(set.target)}.`)),
     repChips,
     next ? h('div', { class: 'rest-card' },
       h('div', { class: 'stat-label' }, 'Rest, then'),
-      h('p', { class: 'next-up' }, h('b', {}, itemLabel(next)), ` at ${forceU(next.target)}, ${next.reps} reps`),
+      h('p', { class: 'next-up' }, h('b', {}, itemLabel(next)), ` at ${forceU(next.target)}`),
       timerEl, skip) : null,
-    effort ? h('p', { class: 'muted small' }, effort) : null,
     next ? h('p', { class: 'muted small' }, 'Hands off the scale when you press Start: it re-zeroes, then counts down from 5.') : null,
     sig,
     h('div', { class: 'sticky-cta' }, nextBtn, endLink),
@@ -810,21 +775,20 @@ function betweenView(view, go) {
 }
 
 async function saveSession() {
-  const o = run.opts;
   const rec = run.record;
   const block = (await db.get(run.blockId)) || run.block;
   const counts = rec.sets.some((s) => s.repsCompleted > 0);
   rec.status = rec.aborted || rec.endedEarly ? 'aborted' : 'complete';
   rec.endedAt = Date.now();
-  let progress = null;
+  const summary = strengthSummary({ plan: rec.plan, sets: rec.sets });
   if (counts) {
-    progress = strengthProgress({ plan: rec.plan, sets: rec.sets, grips: rec.grips, hands: rec.hands }, o);
-    block.log.push({ sessionId: rec.id, index: block.log.length, date: rec.date, grips: progress });
+    block.log.push({ sessionId: rec.id, index: block.log.length, date: rec.date, week: rec.week, ladders: run.week.ladders, grips: summary });
     rec.sessionIndex = block.log.length - 1;
-    for (const p of progress) block.meta.grips[p.grip].targets[p.hand] = p.next;
+    // Keep any load changed on the block page for the rest of the block.
+    rec.grips.forEach((g, gi) => { if (block.meta.grips[gi]) block.meta.grips[gi].targets = { ...g.targets }; });
     if (block.log.length >= block.meta.sessions) block.status = 'complete';
   }
-  rec.result = { counts, progress };
+  rec.result = { counts, summary };
   await db.put(rec);
   await db.put(block);
   run.block = block;
@@ -837,26 +801,27 @@ function resultView(view) {
   const block = run.block;
   const plan = planFor(block, run.opts);
   const leave = () => { const id = run.blockId; endRun(); location.hash = `#strength/${id}`; };
-  const card = !res.counts
-    ? h('div', { class: 'decision repeat' }, h('h2', {}, "Doesn't count"), h('p', {}, 'No reps were done, so the block is unchanged.'))
-    : h('div', { class: 'progress-list' }, res.progress.map((p) => h('div', { class: `decision ${p.action === 'skip' ? 'repeat' : p.action}` },
-      h('div', { class: 'stat-label' }, `${rec.grips[p.grip].name}${p.hand === 'B' ? '' : ` · ${HANDS[p.hand]}`}`),
-      h('h2', {}, `${ACTION[p.action]}: ${forceU(p.next)}`),
-      h('p', {}, p.reason))));
   const hit = rec.sets.reduce((n, s) => n + (s.repsHit || 0), 0);
   const planned = rec.plan.reduce((n, it) => n + it.reps, 0);
+  const nextWk = plan.nextIndex != null ? strengthWeek(plan.nextIndex, run.opts) : null;
   put(view,
-    h('header', { class: 'screen-head' }, h('p', { class: 'step-kicker' }, `Session ${(rec.sessionIndex ?? 0) + 1} · ${blockTitle(block)}`), h('h1', {}, 'Session saved')),
-    h('div', { class: 'stats' }, h('div', { class: 'stat' }, h('div', { class: 'stat-label' }, 'Reps at target'), h('div', { class: 'stat-value' }, `${hit}/${planned}`))),
-    card,
-    block.status === 'complete' ? h('p', { class: 'ok-note' }, 'That was the last session of the block. See the summary on the block page.')
-      : plan.nextDate ? h('p', { class: 'lede' }, `Next session: ${fmtDate(plan.nextDate)} (${relDay(plan.nextDate)}).`) : null,
-    h('p', { class: 'muted small' }, 'Refuel, then 2 to 6 supplemental exercises, 2 to 4 sets each (p. 119, 123).'),
+    h('header', { class: 'screen-head' }, h('p', { class: 'step-kicker' }, `Session ${(rec.sessionIndex ?? 0) + 1} · ${weekLine(run.week)}`), h('h1', {}, 'Session saved')),
+    h('div', { class: 'stats' }, h('div', { class: 'stat' }, h('div', { class: 'stat-label' }, 'Pulls at target'), h('div', { class: 'stat-value' }, `${hit}/${planned}`))),
+    !res.counts ? h('div', { class: 'decision repeat' }, h('h2', {}, "Doesn't count"), h('p', {}, 'No pulls were done, so the block is unchanged.')) : summaryTable(res.summary, rec.grips),
+    block.status === 'complete' ? h('p', { class: 'ok-note' }, 'That was the last session of the block. Retest each grip, then start the next block.')
+      : plan.nextDate ? h('p', { class: 'lede' }, `Next session: ${fmtDate(plan.nextDate)} (${relDay(plan.nextDate)}). ${weekLine(nextWk)}.`) : null,
     h('p', { class: 'muted small' }, REST_DAYS),
     h('div', { class: 'sticky-cta' },
       h('button', { class: 'btn primary wide', onclick: leave }, 'Done'),
       h('button', { class: 'link-btn', onclick: () => { const id = rec.id; endRun(); location.hash = `#strength-session/${id}`; } }, 'View the data')),
   );
+}
+
+function summaryTable(summary, grips) {
+  return h('table', { class: 'rep-table' },
+    h('thead', {}, h('tr', {}, ['Grip', 'Hand', 'Load', 'Pulls done'].map((c) => h('th', {}, c)))),
+    h('tbody', {}, (summary || []).map((g) => h('tr', { class: g.repsHit < g.planned ? 'bad' : '' },
+      h('td', {}, grips?.[g.grip]?.name || g.grip + 1), h('td', {}, g.hand), h('td', {}, force(g.target)), h('td', {}, `${g.repsHit}/${g.planned}`)))));
 }
 
 // =================================================================================================
@@ -871,37 +836,34 @@ export function mountStrengthSession(view, id) {
     const canvases = [];
     const setBlocks = (r.sets || []).map((set) => {
       const a = analyzeStrengthSet(set.samples || [], { ...o, target: set.target, protocol: set.protocol, repsCompleted: set.repsCompleted });
-      const name = `${set.gripName} · set ${set.set + 1}${set.hand === 'B' ? '' : ` · ${HANDS[set.hand]}`}`;
+      const name = `${set.gripName} · ${set.protocol?.works ? 'ladder' : 'set'} ${set.set + 1}${set.hand === 'B' ? '' : ` · ${HANDS[set.hand]}`}`;
       const canvas = h('canvas', { class: 'chart', role: 'img', 'aria-label': `${name} force trace with the target` });
       canvases.push([canvas, set, a]);
       return h('section', { class: 'set-detail' },
         h('h2', { class: 'chart-title' }, `${name}: ${forceU(set.target)}`),
-        h('p', { class: 'chart-legend' }, [`${a.hits}/${set.protocol.reps} at target`, set.status !== 'complete' ? set.status : null].filter(Boolean).join(' · ')),
+        h('p', { class: 'chart-legend' }, [`${a.hits}/${set.protocol.reps} pulls at target`, set.status !== 'complete' ? set.status : null].filter(Boolean).join(' · ')),
         canvas,
         h('table', { class: 'rep-table' },
-          h('thead', {}, h('tr', {}, ['Rep', 'Mean', 'Peak', 'At target', 'Cover', ''].map((c) => h('th', {}, c)))),
+          h('thead', {}, h('tr', {}, ['Pull', 'Mean', 'Peak', 'At target', 'Cover', ''].map((c) => h('th', {}, c)))),
           h('tbody', {}, a.reps.map((rp) => h('tr', { class: rp.hit ? '' : 'bad' },
-            h('td', {}, rp.index + 1), h('td', {}, force(rp.mean)), h('td', {}, force(rp.peak)), h('td', {}, `${Math.round(rp.timeAtTarget * 100)}%`),
+            h('td', {}, `${rp.work} s`), h('td', {}, force(rp.mean)), h('td', {}, force(rp.peak)), h('td', {}, `${Math.round(rp.timeAtTarget * 100)}%`),
             h('td', {}, `${Math.round(rp.coverage * 100)}%`), h('td', { class: 'flags' }, rp.flags.filter((f) => f !== 'patchy' || !rp.valid).join(' ')))))));
     });
     const status = r.status === 'complete' ? null : h('span', { class: 'tag warn' }, r.status);
     put(view,
       h('header', { class: 'screen-head' },
         h('a', { class: 'back-btn', href: '#history' }, '‹ History'),
-        h('h1', {}, `${STRENGTH_ROUTINES[r.level]?.label || ''} strength`, status),
-        h('p', { class: 'lede' }, [dateTime(r.createdAt), `session ${(r.sessionIndex ?? 0) + 1}`, STRENGTH_HANDS[r.hands]?.toLowerCase(), r.early ? 'early' : null, r.source === 'sim' ? 'Simulated' : null].filter(Boolean).join(' · '))),
-      r.result?.counts ? h('div', { class: 'progress-list' }, r.result.progress.map((p) => h('div', { class: `decision ${p.action === 'skip' ? 'repeat' : p.action}` },
-        h('div', { class: 'stat-label' }, `${r.grips[p.grip]?.name}${p.hand === 'B' ? '' : ` · ${HANDS[p.hand]}`} · baseline ${forceU(p.base)}`),
-        h('h2', {}, `${ACTION[p.action]}: next ${forceU(p.next)}`),
-        h('p', {}, p.reason)))) : r.result ? h('div', { class: 'decision repeat' }, h('h2', {}, "Didn't count")) : null,
+        h('h1', {}, r.level ? 'Strength (old routine)' : blockTitle(), status),
+        h('p', { class: 'lede' }, [dateTime(r.createdAt), `session ${(r.sessionIndex ?? 0) + 1}`, r.week != null ? `week ${r.week + 1}` : null, STRENGTH_HANDS[r.hands]?.toLowerCase(), r.early ? 'early' : null, r.source === 'sim' ? 'Simulated' : null].filter(Boolean).join(' · '))),
+      r.result?.summary && r.result.counts ? summaryTable(r.result.summary, r.grips) : r.result && !r.result.counts ? h('div', { class: 'decision repeat' }, h('h2', {}, "Didn't count")) : null,
       block ? h('a', { class: 'link-btn', href: `#strength/${block.id}` }, `Open the block (${blockTitle(block)})`) : null,
       ...setBlocks,
-      h('p', { class: 'muted small' }, `At target from ${o.tolPct ?? '—'} % under; a rep is done at ≥ ${o.hitPct ?? '—'} % of the pull at target.`),
+      h('p', { class: 'muted small' }, `At target from ${o.tolPct ?? '—'} % under; a pull is done at ≥ ${o.hitPct ?? '—'} % of it at target${o.loadIn != null ? `, after ${o.loadIn} s to load up` : ''}.`),
       h('div', { class: 'export-bar' },
         h('button', { class: 'btn ghost', onclick: () => shareFile(`force-strength-session-${stamp()}.json`, exportPayload([r]), 'application/json') }, icon('share', 18), 'JSON'),
         h('button', { class: 'btn ghost', onclick: () => shareFile(`force-strength-session-${stamp()}.csv`, recordsToCSV([r]), 'text/csv') }, icon('share', 18), 'CSV'),
         h('button', { class: 'btn danger-ghost', onclick: async () => {
-          if (!(await confirmSheet('Delete this session?', "It is removed from this phone. The block keeps its summary line for it, so the targets don't change."))) return;
+          if (!(await confirmSheet('Delete this session?', 'It is removed from this phone. The block keeps its summary line for it.'))) return;
           await db.delete(r.id);
           toast('Deleted');
           location.hash = '#history';

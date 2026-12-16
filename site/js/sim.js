@@ -1,6 +1,6 @@
 // Simulated WH-C06: a fatiguing climber plus a lossy, irregular advertisement stream.
 // Pure (seeded) so the same code drives the in-app simulator and the headless Node simulation.
-import { encodeWHC06, CF_PROTOCOL } from './core.js';
+import { encodeWHC06, CF_PROTOCOL, repWindow, totalDuration, phaseAt } from './core.js';
 
 export function mulberry32(seed) {
   let a = seed >>> 0;
@@ -81,15 +81,15 @@ export class SimModel {
   }
   forceAt(t) {
     const p = this.protocol;
-    const period = p.work + p.rest;
     if (this.cfStart != null) {
       const el = t - this.cfStart;
-      if (el < 0 || el >= p.reps * period) return this.offset;
-      const i = Math.floor(el / period);
-      const x = el - i * period;
+      if (el < 0 || el >= totalDuration(p)) return this.offset;
+      const i = phaseAt(el, p).rep;
+      const w = repWindow(i, p);
+      const x = el - w.start;
       const r = this.reps[i];
       const on = r.delay;
-      const off = p.work + r.release;
+      const off = w.end - w.start + r.release;
       if (x < on || x > off + 0.35 || !r.plateau) return this.offset;
       const rise = clamp((x - on) / (r.rise || 0.35), 0, 1);
       const fall = x > off ? clamp(1 - (x - off) / 0.35, 0, 1) : 1;

@@ -2,6 +2,13 @@
 
 `APP_VERSION` (core.js) and `package.json` follow the release. `VERSION` in `site/sw.js` gets a `-n` suffix that is bumped on every deploy.
 
+## 1.5.0 (sw `force-1.5.0-1`)
+
+- Max strength is now Steve Bechtel's **3-6-9 ladders**, replacing the book's Beginner, Intermediate and Advanced routines. A ladder is a 3 s, 6 s and 9 s pull with 30 s rests, 3 min between ladders. 4-week block, twice a week: 3, 4, then 5 ladders per grip, then 3 ladders with an extra 12 s pull, then retest. The load stays the same for the block.
+- Default grips are open hand, full crimp and half crimp (editable, 1 to 4), left then right or both hands. The suggested load is 75 % of your best Pull (Inferred).
+- Timed sets can now have different pull lengths (`works` in the protocol).
+- Blocks made with 1.4.0 are marked as the old routine; their sessions stay in History.
+
 ## 1.4.0 (sw `force-1.4.0-1`)
 
 - New mode: **Max strength**, under Train. It runs the hangboard strength routines from *The Rock Climber's Training Manual* (p. 115–127) on the scale: Beginner (1 set of 6 × 10 s / 5 s), Intermediate (7 then 6 reps of 7 s / 3 s) or Advanced (7, 6, 5 reps), each set one step heavier, 3 min between sets.

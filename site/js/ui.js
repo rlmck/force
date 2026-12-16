@@ -1,5 +1,5 @@
 // DOM helpers, formatting, gauge, charts, dialogs.
-import { KG_TO_N } from './core.js';
+import { KG_TO_N, repWindow } from './core.js';
 import { settings } from './store.js';
 
 export function h(tag, attrs = {}, ...children) {
@@ -425,7 +425,7 @@ export function drawSetTrace(canvas, samples, { protocol, target, band, height =
   const left = 34;
   const top = 8;
   const bottom = hgt - 20;
-  const T = (protocol.reps - 1) * (protocol.work + protocol.rest) + protocol.work + 1.5;
+  const T = repWindow(protocol.reps - 1, protocol).end + 1.5;
   const pts = samples.filter(([t]) => t >= -0.5 && t <= T);
   const peak = Math.max(band?.hi || target, ...pts.map((s) => s[1]));
   const maxV = Math.max(conv(peak) * 1.15, 5);
@@ -434,8 +434,8 @@ export function drawSetTrace(canvas, samples, { protocol, target, band, height =
   yAxis(g, w, top, bottom, maxV, left);
   g.fillStyle = 'rgba(255,178,30,0.07)';
   for (let i = 0; i < protocol.reps; i++) {
-    const s = i * (protocol.work + protocol.rest);
-    g.fillRect(x(s), top, x(s + protocol.work) - x(s), bottom - top);
+    const r = repWindow(i, protocol);
+    g.fillRect(x(r.start), top, x(r.end) - x(r.start), bottom - top);
   }
   if (band) {
     g.fillStyle = 'rgba(108,184,255,0.18)';

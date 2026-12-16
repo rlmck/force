@@ -76,57 +76,37 @@ F is treated as piecewise linear between the real, irregular timestamps. Segment
 
 ## Max strength
 
-The Max strength mode runs the hangboard strength routines in *The Rock Climber's Training Manual* (Anderson, ch. 6) on the scale. Page numbers are the book's, as summarised in Ross's climbing wiki. Rows marked **Inferred** are judgement calls, mostly where the book's two-hand hangs with added weight had to be adapted to pulling on a scale. They live in `STRENGTH_DEFAULTS`, can be changed in Settings → Max strength (`STRENGTH_INFERRED`), and each session saves the values it used.
+The Max strength mode runs Steve Bechtel's 3-6-9 ladders on the scale, as described at <https://strengthclimbing.com/steve-bechtels-3-6-9-ladders/> (Ross's choice, Dec 2026; it replaced the book's hangboard routines from 1.4.0). Rows marked **Inferred** are judgement calls, mostly where hangs on a hangboard had to be adapted to pulling on a scale. Every number is in `STRENGTH_DEFAULTS`; the editable ones are in `STRENGTH_INFERRED` (Settings → Max strength), and each session saves the values it used.
 
-### Routines
-
-| Routine | Sets per grip | Reps | Pull / rest | Load per set | Source |
-|---|---|---|---|---|---|
-| Beginner | 1 | 6 | 10 s / 5 s | baseline | p. 118–119 |
-| Intermediate | 2 | 7, 6 | 7 s / 3 s | baseline, + 1 step | p. 120–121 |
-| Advanced | 3 | 7, 6, 5 | 7 s / 3 s | baseline, + 1 step, + 2 steps | p. 121–122 |
-
-- 3 min between sets and between grips (p. 118, 121, 122). All sets of one grip before the next (p. 121).
-- Who each is for: beginner is new to hangboarding (p. 118); intermediate has a year of focused training or climbs 5.12 (p. 121); advanced has 2+ years of hangboarding or climbs 5.13 (p. 121). Shown on the form, not enforced.
-- Baseline is the first set's target. In the book it is the load at which you fail at the end of the last set (p. 121), set by trial and error per grip, starting too light (p. 115).
-- Max-recruitment (5 s / 5 s, p. 148–149) is a power-phase routine and is not included.
-
-### Hands, steps and grips
+### The method
 
 | Rule | Value | Source |
 |---|---|---|
-| Both hands: step between sets | **4.5 kg** | p. 115 (10 lb) |
-| Both hands: raise per session | **2.5 kg** | p. 115 (5 lb) |
-| One hand at a time: left then right back to back | Each set is done left, then right | **Inferred**. The book only has one-arm hangs in max-recruitment (p. 148) |
-| One hand: step between sets | **2 kg** (1–4.5) | **Inferred**: about half the two-hand step, as in the book's one-arm loads (p. 148) |
-| One hand: raise per session | **1 kg** (0.5–2.5) | **Inferred**: about half the two-hand raise |
-| Rest between left and right | Half of (3 min − the next set's length), at least **45 s** (30–120) | Arithmetic from the book's one-arm example, where each hand gets about 3 min between its own sets (p. 148: 1:05 + 0:45 + 1:15) |
-| Grips per block | 1 to 4, each with its own baseline per hand | Book: 8–10 / 5–6 / 6–7 grips (p. 115–116). The cap is **Inferred**, for session length on one scale |
+| One ladder | Pulls of **3 s, 6 s, 9 s** | the article |
+| Rest between pulls | **30 s** (setting, 10–60 s) | the article: 10–60 s, 30 s in its example |
+| Rest between ladders | **3 min** | the article: 3–5 min |
+| Ladders per grip | Week 1: **3**, week 2: **4**, week 3: **5**, week 4: **3**, each with an extra **12 s** pull after the 9 s | the article |
+| Order | All ladders on one grip before the next. Default grips: open hand, full crimp, half crimp (editable, 1 to 4) | the article |
+| Frequency | Twice a week for 4 weeks: 8 sessions, alternating 3 and 4 days apart | the article (twice a week); the 3/4-day pattern is **Inferred** |
+| Load | Fixed for the block: add ladders before adding weight. A load you could hold for about 10 to 12 s when fresh | the article |
+| After week 4 | Retest each grip, then start the next block with new loads | the article |
 
-Targets are rounded to 0.5 kg.
+Week = session pair: sessions 1–2 are week 1, and so on. A missed day re-plans the rest of the block from today (`planSessions`, with `spacingDays` = [3, 4]).
 
-### Live guidance and per-rep check
-
-- The gauge shows the target. Going over it is fine; there is no overshoot tone.
-- "At target" means force ≥ target − **5 %** (**Inferred**, 0–10 %).
-- A rep is **done** when force was at target for ≥ **60 %** of the pull window (**Inferred**, 40–90 %), measured with `timeInBand` (time, not the mean, so a smooth load-in, p. 115, is not punished). A patchy rep (signal gaps, see Data quality) is done if the median reading from 1 s into the pull is at target, so a gap is not a failed rep.
-- Each rep also goes through `analyzeRep` for peak, mean, coverage and gaps, as in the CF test.
-- Between sets the app shows the book's effort guide: set 1 about 80 %, set 2 hard at the end, set 3 full effort with the last 2 reps in doubt (p. 118).
-
-### Schedule and progression
+### Adapting it to the scale
 
 | Rule | Value | Source |
 |---|---|---|
-| Spacing | One session every 3rd day (2 full rest days) | p. 126 |
-| Sessions per block | 5–12, default 6 (beginner) or 8 | 5–10 a phase; 5–7 for less-trained, at least 8 for experienced climbers (p. 127) |
-| Every rep of every set of a grip done (per hand) | **Raise** each set of that grip by the raise above | p. 115 |
-| Fewer than **50 %** of the planned reps done on a grip | **Drop** one raise step | **Inferred** (0–80 %). The book: adjust the load so each session reaches the same effort (p. 118) |
-| Otherwise | **Repeat** | |
-| Grip or hand not started (session ended early) | Same target | |
-| First baseline suggestion | **60 %** of the best Pull of that hand in the last 30 days, rounded down to 0.5 kg | **Inferred** (40–80 %). The book: trial and error, start too light (p. 115) |
-| Next block | Starts from the first block's starting baselines | Go back to near baseline at the start of each strength phase (p. 115) |
+| Hands | Left then right, back to back, or both hands | **Inferred**. The article doesn't say |
+| Rest between left and right | Half of (3 min − the next ladder's length), at least **45 s** (30–120) | **Inferred**, so each hand gets about 3 min between its own ladders |
+| Suggested load | **75 %** of the best Pull of that hand in the last 30 days, rounded down to 0.5 kg (50–90 %) | **Inferred**. The article: a load you can hold for 10–12 s; it cites a 8–12 s max hang as 65–75 % intensity |
+| "At target" | force ≥ target − **5 %** (0–10 %). Going over is fine; no overshoot tone | **Inferred** |
+| Pull done | At target for ≥ **70 %** of the pull (40–90 %), not counting the first **1 s** (a third of the pull for the 3 s pull) to load up | **Inferred** |
+| Patchy pull | Done if the median reading after the load-up is at target, so a signal gap is not a failed pull | **Inferred** |
 
-Missed days re-plan the rest of the block from today, as in rehab (`planSessions`). A session counts if at least one rep was done. The baselines can be changed on the block page before each session.
+Each pull also goes through `analyzeRep` for peak, mean, coverage and gaps. A ladder is a protocol with per-pull lengths (`works: [3, 6, 9]`); `repWindow`, `phaseAt` and `totalDuration` handle both kinds.
+
+The app does not change the load during the block. Each session logs pulls done per grip and hand. The load can be changed on the block page before a session; the change is kept for the rest of the block. A session counts if at least one pull was done.
 
 ## Rehab
 

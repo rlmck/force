@@ -90,7 +90,7 @@ function rehabItem(r) {
     h('div', { class: 'h-kind rehab' }, 'Rehab'),
     h('div', { class: 'h-main' },
       h('div', { class: 'h-title' }, r.meta?.name || r.meta?.finger || 'Rehab', statusTag),
-      h('div', { class: 'h-sub' }, [time, `session ${(r.sessionIndex ?? 0) + 1}`, r.meta?.finger].filter(Boolean).join(', '))),
+      h('div', { class: 'h-sub' }, [time, `session ${(r.sessionIndex ?? 0) + 1}`, r.week != null ? `week ${r.week + 1}` : null, r.meta?.finger].filter(Boolean).join(', '))),
     h('div', { class: 'h-value' }, h('span', {}, force(r.target), h('small', {}, ` ${unit()}`)),
       h('span', { class: 'muted small' }, res?.maxPain != null ? `pain ${res.maxPain}/10` : 'target')));
 }
@@ -101,13 +101,12 @@ function strengthItem(r) {
   const planned = (r.plan || []).reduce((n, it) => n + it.reps, 0);
   const statusTag = r.status === 'complete' ? null
     : h('span', { class: 'tag warn' }, { aborted: 'Ended early', running: 'In progress', interrupted: 'Interrupted' }[r.status] || r.status);
-  const level = { beginner: 'Beginner', intermediate: 'Intermediate', advanced: 'Advanced' }[r.level] || '';
   return h('a', { class: 'h-item', href: `#strength-session/${r.id}` },
     h('div', { class: 'h-kind strength' }, 'Str'),
     h('div', { class: 'h-main' },
-      h('div', { class: 'h-title' }, `${level} strength`, statusTag),
+      h('div', { class: 'h-title' }, r.level ? 'Strength (old routine)' : '3-6-9 ladders', statusTag),
       h('div', { class: 'h-sub' }, [time, `session ${(r.sessionIndex ?? 0) + 1}`, (r.grips || []).map((g) => g.name).join(', ')].filter(Boolean).join(', '))),
-    h('div', { class: 'h-value' }, h('span', {}, `${hit}/${planned}`), h('span', { class: 'muted small' }, 'reps')));
+    h('div', { class: 'h-value' }, h('span', {}, `${hit}/${planned}`), h('span', { class: 'muted small' }, 'pulls')));
 }
 
 function pullsItem(r) {

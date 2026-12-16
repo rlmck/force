@@ -1,6 +1,6 @@
 # Force: working notes for Claude
 
-Offline PWA for climbers that reads a Weiheng WH-C06 Bluetooth crane scale from Android Chrome. It has a finger warm-up, a Pull max test, a 4-minute critical force (CF) test, a max strength block (the book's hangboard strength routines), and a 4-week finger pulley rehab block. Live at https://rlmck.github.io/force/.
+Offline PWA for climbers that reads a Weiheng WH-C06 Bluetooth crane scale from Android Chrome. It has a finger warm-up, a Pull max test, a 4-minute critical force (CF) test, a max strength block (Steve Bechtel's 3-6-9 ladders), and a 4-week finger pulley rehab block. Live at https://rlmck.github.io/force/.
 
 Read these before changing the matching area:
 
@@ -21,7 +21,7 @@ npm test                              # node --test test/*.test.mjs (Node 20+, n
 node tools/sim-cf.mjs 1               # headless simulated CF test (seed)
 node tools/sim-rehab.mjs 1 8 1,1,2    # headless rehab session: seed, target kg, pain per working set
 node tools/sim-warmup.mjs 1 50        # headless warm-up: seed, simulated max kg
-node tools/sim-strength.mjs 1 advanced 20 LR  # headless strength session: seed, level, baseline kg, LR or B
+node tools/sim-strength.mjs 1 1 20 LR  # headless 3-6-9 ladder session: seed, session 1–8, load kg, LR or B
 node tools/serve.mjs                  # serves site/ at http://localhost:5173/ (Web Bluetooth works on localhost)
 node tools/make-icons.mjs             # regenerate site/icons/*
 ```
@@ -54,6 +54,6 @@ Every change that touches `site/`:
 
 ## Testing
 
-- Unit tests: `test/core.test.mjs` (parser, CF, quality, pulls, CSV), `test/rehab.test.mjs` (schedule, targets, progression, time in band), `test/warmup.test.mjs` (warm-up targets and rough max, plus a simulated run), `test/strength.test.mjs` (routines, plan, rep checks, progression, simulated run), `test/sim.test.mjs` (end-to-end with the simulator). They use `node:test` and `node:assert/strict`.
+- Unit tests: `test/core.test.mjs` (parser, CF, quality, pulls, CSV), `test/rehab.test.mjs` (schedule, targets, progression, time in band), `test/warmup.test.mjs` (warm-up targets and rough max, plus a simulated run), `test/strength.test.mjs` (ladder timing, weeks, schedule, plan, pull checks, simulated run), `test/sim.test.mjs` (end-to-end with the simulator). They use `node:test` and `node:assert/strict`.
 - Screens have no automated tests. To check UI changes, run `node tools/serve.mjs` and open http://localhost:5173/?sim=1 (the simulator is not in Settings; `?sim=0` turns it off). The simulator drives the warm-up, the Pull screen, full CF tests, strength sets and rehab sets.
 - The real scale has not been fully verified yet (packet rate, lag, auto-sleep). See BACKLOG.md. Don't tune constants to assumed hardware behaviour without saying so.
