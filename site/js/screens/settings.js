@@ -77,7 +77,8 @@ function rehabGroup(refresh) {
 // ---- Max strength (STRENGTH_INFERRED) -----------------------------------------------------------
 const STRENGTH_ROWS = [
   ['hangRest', 'Rest between pulls', (v) => `${v} s`, 'Within a ladder. The method allows 10 to 60 s.'],
-  ['startPct', 'Suggested load, % of Pull max', (v) => `${v} %`, 'On the new block form. Aim for a load you could hold for about 10 to 12 s.'],
+  ['startPct', 'Suggested load, % of Pull max', (v) => `${v} %`, 'When there is no load test. Aim for a load you could hold for about 10 to 12 s.'],
+  ['testPct', 'Load from the load test', (v) => `${v} %`, 'Of the force held over the last 3 s of the 12 s all-out pull. Lower it for a margin.'],
   ['tolPct', 'At target from', (v) => `− ${v} %`, 'Pulling over the target is fine.'],
   ['hitPct', 'Pull counts as done', (v) => `${v} %`, 'Share of the pull at or above target, after the first second.'],
   ['switchRest', 'Shortest left-right rest', (v) => `${v} s`, 'Each hand still gets about 3 min between its own ladders.'],

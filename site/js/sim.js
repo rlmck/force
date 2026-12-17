@@ -53,7 +53,7 @@ export class SimModel {
    * opts: { overshootReps: [rep indexes that spike ~30 % over], stopAfter: reps pulled before letting go,
    *         accuracy: SD of the per-rep plateau as a fraction of target, targets: per-rep targets (warm-up ramp) }
    */
-  startSet(t0, protocol, target, { overshootReps = [], stopAfter = protocol.reps, accuracy = 0.025, targets = null } = {}) {
+  startSet(t0, protocol, target, { overshootReps = [], stopAfter = protocol.reps, accuracy = 0.025, targets = null, fade = 0 } = {}) {
     const r = this.rng;
     this.protocol = protocol;
     this.wobbleAmp = Math.min(1, 0.04 + (targets ? Math.max(...targets) : target) / 120);
@@ -66,7 +66,7 @@ export class SimModel {
         delay: 0.3 + 0.3 * r(),
         rise: 0.9, // slow load-in, no jerky moves (p. 115)
         release: 0.05 + 0.2 * r(),
-        fade: 0,
+        fade, // fraction lost over the pull (an all-out pull fades)
       });
     }
   }

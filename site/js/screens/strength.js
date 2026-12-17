@@ -2,7 +2,7 @@
 // All numbers live in STRENGTH_DEFAULTS (core.js); see METHODS.md → Max strength.
 import {
   STRENGTH_HANDS, STRENGTH_SOURCE, phaseAt, repWindow, analyzeStrengthSet, strengthPlan, strengthSessionLength, strengthSummary, strengthWeek,
-  strengthSessions, strengthStart, strengthBand, planSessions, sessionCalendar, timeInBand, daysBetween, localISO, recordsToCSV,
+  strengthSessions, strengthStart, strengthBand, strengthTestPlan, analyzeLoadTest, STRENGTH_TEST, planSessions, sessionCalendar, timeInBand, daysBetween, localISO, recordsToCSV,
 } from '../core.js';
 import { source, now } from '../source.js';
 import { settings, db, newId } from '../store.js';
@@ -85,7 +85,7 @@ async function persist() {
 export async function recoverStrength() {
   let recs;
   try {
-    recs = (await db.all()).filter((r) => r.type === 'strength-session' && r.status === 'running');
+    recs = (await db.all()).filter((r) => (r.type === 'strength-session' || r.type === 'strength-test') && r.status === 'running');
   } catch {
     return;
   }
@@ -94,7 +94,7 @@ export async function recoverStrength() {
     for (const s of r.sets || []) if (s.status === 'running') s.status = 'interrupted';
     await db.put(r);
     const v = await sheet({
-      title: 'Unfinished strength session',
+      title: r.type === 'strength-test' ? 'Unfinished load test' : 'Unfinished strength session',
       body: `${new Date(r.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}. The app closed during the session (${(r.sets || []).length} set${(r.sets || []).length === 1 ? '' : 's'} started). The data is saved, but it doesn't count toward the block.`,
       buttons: [{ label: 'Discard', value: 'discard', kind: 'ghost' }, { label: 'View', value: 'view', kind: 'primary' }],
     });
@@ -115,6 +115,8 @@ export function mountStrength(view, arg) {
     return mountRunner(view);
   }
   if (arg === 'new') return newBlockView(view);
+  if (arg === 'single') return singleView(view);
+  if (arg === 'test') return testSetupView(view);
   if (arg) return blockView(view, arg);
   return homeView(view);
 }
@@ -129,6 +131,10 @@ function homeView(view) {
       h('p', { class: 'lede' }, `${STRENGTH_SOURCE}: 3, 6 and 9 s pulls at a load you could hold for about 10 to 12 s. A 4-week block, twice a week.`)),
     list,
     h('a', { class: 'btn primary wide', href: '#strength/new' }, 'New block'),
+    h('div', { class: 'export-bar' },
+      h('a', { class: 'btn ghost', href: '#strength/test' }, 'Load test'),
+      h('a', { class: 'btn ghost', href: '#strength/single' }, 'Single session')),
+    h('p', { class: 'muted small' }, 'Not sure what load to use? The load test finds it: one 12 s all-out pull per grip. A single session runs ladders at a load you choose, outside any block.'),
   );
   loadBlocks().then((blocks) => {
     if (!blocks.length) {
@@ -173,37 +179,72 @@ async function recentMax() {
   return best;
 }
 
+const gripKey = (name, hand) => `${String(name || '').trim().toLowerCase()}|${hand}`;
+/** Latest load-test result per grip name and hand, from the last 60 days. */
+async function recentTests() {
+  const since = Date.now() - 60 * 86400000;
+  const out = {};
+  const recs = (await db.all()).filter((r) => r.type === 'strength-test' && r.createdAt >= since).sort((a, b) => a.createdAt - b.createdAt);
+  for (const r of recs) for (const x of r.result?.loads || []) if (x.load > 0) out[gripKey(x.gripName, x.hand)] = { load: x.load, at: r.createdAt };
+  return out;
+}
+
+/**
+ * Grip list editor shared by the block, single-session and load-test forms. d: { hands, grips: [{ name, targets }] }.
+ * withLoads: show a load field per hand, with a suggestion from the latest load test, else from the Pull max.
+ */
+function gripEditor(d, { withLoads = true, opts, onChange = () => {} }) {
+  const el = h('div', { class: 'grip-list' });
+  let maxes = {};
+  let tests = {};
+  function render() {
+    const hands = handsOf(d.hands);
+    el.replaceChildren(...d.grips.map((g, gi) => {
+      const name = h('input', { class: 'field', type: 'text', value: g.name, placeholder: 'e.g. Half crimp', autocomplete: 'off' });
+      name.addEventListener('change', () => { g.name = name.value; render(); });
+      name.addEventListener('input', () => (g.name = name.value));
+      const inputs = !withLoads ? [] : hands.map((hd) => {
+        const input = h('input', { class: 'field', type: 'number', inputmode: 'decimal', step: '0.5', min: '1', placeholder: 'kg', value: g.targets[hd] ?? '' });
+        input.addEventListener('input', () => { g.targets[hd] = num(input.value); });
+        const t = tests[gripKey(g.name, hd)];
+        const m = maxes[hd];
+        const s = t ? t.load : m ? strengthStart(m.peak, opts) : null;
+        const why = t ? `from your load test on ${new Date(t.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}` : m ? `${opts.startPct} % of your best ${hd === 'B' ? 'two-hand' : HANDS[hd].toLowerCase()} pull (${kg(m.peak)}). A load test is more accurate` : '';
+        return h('label', { class: 'form-row' }, h('span', { class: 'form-label' }, `${handName(hd)}: load, kg`), input,
+          s ? h('button', { type: 'button', class: 'link-btn', onclick: () => { g.targets[hd] = s; input.value = s; } }, `Use ${kg(s)}: ${why}`) : null);
+      });
+      return h('div', { class: 'grip-card' },
+        h('div', { class: 'grip-head' }, h('b', {}, `Grip ${gi + 1}`),
+          d.grips.length > 1 ? h('button', { type: 'button', class: 'link-btn', onclick: () => { d.grips.splice(gi, 1); render(); } }, 'Remove') : null),
+        h('label', { class: 'form-row' }, h('span', { class: 'form-label' }, 'Grip'), name), ...inputs);
+    }), d.grips.length < opts.maxGrips ? h('button', { type: 'button', class: 'btn ghost wide', onclick: () => { d.grips.push({ name: '', targets: {} }); render(); } }, 'Add a grip') : null);
+    onChange();
+  }
+  render();
+  if (withLoads) Promise.all([recentMax(), recentTests()]).then(([m, t]) => { maxes = m; tests = t; render(); });
+  return { el, render };
+}
+const handsPicker = (d, after) => segmented(Object.entries(STRENGTH_HANDS).map(([value, label]) => ({ label, value })), d.hands, (v) => { d.hands = v; after(); });
+const loadsNote = () => h('p', { class: 'form-note' }, 'A load you could hold for about 10 to 12 seconds when fresh. Not sure? Do the ', h('a', { href: '#strength/test' }, 'load test'), ' first.');
+/** The form's grips with loads as numbers, or null (after a toast) when one is missing. */
+function readGrips(d) {
+  const hands = handsOf(d.hands);
+  const grips = d.grips.map((g) => ({ name: (g.name || '').trim() || 'Grip', targets: Object.fromEntries(hands.map((x) => [x, num(g.targets[x])])) }));
+  if (grips.some((g) => hands.some((x) => !(g.targets[x] > 0)))) {
+    toast('Set a load in kg for every grip and hand.', 3000);
+    return null;
+  }
+  return grips;
+}
+
 function newBlockView(view) {
   draft ??= freshDraft();
   const d = draft;
   const opts = settings.strengthOptions();
-  let maxes = {};
-  const gripsEl = h('div', { class: 'grip-list' });
   const handNote = h('p', { class: 'form-note' });
   const lengthNote = h('p', { class: 'form-note' });
   const startDate = h('input', { class: 'field', type: 'date', value: d.startDate });
   startDate.addEventListener('input', () => (d.startDate = startDate.value));
-
-  function renderGrips() {
-    const hands = handsOf(d.hands);
-    gripsEl.replaceChildren(...d.grips.map((g, gi) => {
-      const name = h('input', { class: 'field', type: 'text', value: g.name, placeholder: 'e.g. Half crimp', autocomplete: 'off' });
-      name.addEventListener('input', () => (g.name = name.value));
-      const inputs = hands.map((hd) => {
-        const el = h('input', { class: 'field', type: 'number', inputmode: 'decimal', step: '0.5', min: '1', placeholder: 'kg', value: g.targets[hd] ?? '' });
-        el.addEventListener('input', () => { g.targets[hd] = num(el.value); });
-        const m = maxes[hd];
-        const s = m ? strengthStart(m.peak, opts) : null;
-        return h('label', { class: 'form-row' }, h('span', { class: 'form-label' }, `${handName(hd)}: load, kg`), el,
-          s ? h('button', { type: 'button', class: 'link-btn', onclick: () => { g.targets[hd] = s; el.value = s; } }, `Use ${kg(s)}: ${opts.startPct} % of your best ${hd === 'B' ? 'two-hand' : HANDS[hd].toLowerCase()} pull (${kg(m.peak)})`) : null);
-      });
-      return h('div', { class: 'grip-card' },
-        h('div', { class: 'grip-head' }, h('b', {}, `Grip ${gi + 1}`),
-          d.grips.length > 1 ? h('button', { type: 'button', class: 'link-btn', onclick: () => { d.grips.splice(gi, 1); renderGrips(); } }, 'Remove') : null),
-        field('Grip', name), ...inputs);
-    }), d.grips.length < opts.maxGrips ? h('button', { type: 'button', class: 'btn ghost wide', onclick: () => { d.grips.push({ name: '', targets: {} }); renderGrips(); } }, 'Add a grip') : null);
-    update();
-  }
 
   function update() {
     handNote.textContent = d.hands === 'B' ? '' : 'Left and right ladders run back to back, so each hand rests about 3 min between its own ladders.';
@@ -212,18 +253,18 @@ function newBlockView(view) {
     const mins = (i) => Math.round(strengthSessionLength(strengthPlan({ index: i, hands: d.hands, grips: fake }, opts), opts) / 60);
     lengthNote.textContent = `Sessions take about ${mins(0)} minutes in week 1 and ${mins(4)} minutes in week 3, after your warm-up.`;
   }
+  const grips = gripEditor(d, { opts, onChange: update });
 
   async function submit(e) {
     e.preventDefault();
-    const hands = handsOf(d.hands);
-    const grips = d.grips.map((g) => ({ name: (g.name || '').trim() || 'Grip', targets: Object.fromEntries(hands.map((x) => [x, num(g.targets[x])])) }));
-    if (grips.some((g) => hands.some((x) => !(g.targets[x] > 0)))) return toast('Set a load in kg for every grip and hand.', 3000);
+    const gs = readGrips(d);
+    if (!gs) return;
     const block = {
       id: newId('strength'),
       type: 'strength-block',
       status: 'active',
       createdAt: Date.now(),
-      meta: { protocol: '3-6-9', hands: d.hands, sessions: strengthSessions(opts), startDate: d.startDate || today(), grips: grips.map((g) => ({ ...g, start: { ...g.targets } })) },
+      meta: { protocol: '3-6-9', hands: d.hands, sessions: strengthSessions(opts), startDate: d.startDate || today(), grips: gs.map((g) => ({ ...g, start: { ...g.targets } })) },
       previousBlockId: d.previousId,
       log: [],
       events: [],
@@ -239,17 +280,86 @@ function newBlockView(view) {
       h('h1', {}, d.previousId ? 'Next block' : 'New ladder block', infoButton()),
       h('p', { class: 'lede' }, `${strengthSessions(opts)} sessions over 4 weeks, twice a week.`)),
     h('form', { class: 'form', onsubmit: submit },
-      h('div', { class: 'form-row' }, h('span', { class: 'form-label' }, 'Hands'),
-        segmented(Object.entries(STRENGTH_HANDS).map(([value, label]) => ({ label, value })), d.hands, (v) => { d.hands = v; renderGrips(); }), handNote),
+      h('div', { class: 'form-row' }, h('span', { class: 'form-label' }, 'Hands'), handsPicker(d, () => grips.render()), handNote),
       h('div', { class: 'form-row' }, h('span', { class: 'form-label' }, 'Grips and loads'),
-        h('p', { class: 'form-note' }, d.previousId ? 'Retest each grip on the Pull screen first, then use the suggested loads, or keep last block\'s.' : 'Pick a load you could hold for about 10 to 12 seconds when fresh. It stays the same for the whole block.'),
-        gripsEl),
+        d.previousId ? h('p', { class: 'form-note' }, 'Retest first: do the ', h('a', { href: '#strength/test' }, 'load test'), ', then use the suggested loads, or keep last block\'s.') : loadsNote(),
+        h('p', { class: 'form-note' }, 'The load stays the same for the whole block.'),
+        grips.el),
       lengthNote,
       field('Start date', startDate),
       h('button', { class: 'btn primary wide', type: 'submit' }, 'Create block')),
   );
-  renderGrips();
-  recentMax().then((m) => { maxes = m; renderGrips(); });
+  return null;
+}
+
+// ---- single session, outside any block -----------------------------------------------------------
+let single = null;
+function singleView(view) {
+  single ??= { hands: 'LR', week: 0, grips: DEFAULT_GRIPS.map((name) => ({ name, targets: {} })) };
+  const d = single;
+  const opts = settings.strengthOptions();
+  const lengthNote = h('p', { class: 'form-note' });
+  const update = () => {
+    const fake = d.grips.map((g) => ({ ...g, targets: Object.fromEntries(handsOf(d.hands).map((x) => [x, 10])) }));
+    lengthNote.textContent = `About ${Math.round(strengthSessionLength(strengthPlan({ index: d.week * opts.sessionsPerWeek, hands: d.hands, grips: fake }, opts), opts) / 60)} minutes, after your warm-up.`;
+  };
+  const grips = gripEditor(d, { opts, onChange: update });
+  const weeks = opts.laddersByWeek.map((_, w) => {
+    const wk = strengthWeek(w * opts.sessionsPerWeek, opts);
+    return { label: wk.testWeek ? `${wk.ladders} + 12 s` : `${wk.ladders} ladders`, value: w };
+  });
+  const submit = (e) => {
+    e.preventDefault();
+    const gs = readGrips(d);
+    if (!gs) return;
+    startRun({ mode: 'single', hands: d.hands, grips: gs, index: d.week * opts.sessionsPerWeek, back: '#strength/single' });
+  };
+  put(view,
+    h('header', { class: 'screen-head' },
+      h('a', { class: 'back-btn', href: '#strength' }, '‹ Max strength'),
+      h('h1', {}, 'Single session', infoButton()),
+      h('p', { class: 'lede' }, '3-6-9 ladders at a load you choose, outside any block. Saved to History.')),
+    h('form', { class: 'form', onsubmit: submit },
+      h('div', { class: 'form-row' }, h('span', { class: 'form-label' }, 'Ladders per grip'),
+        segmented(weeks, d.week, (v) => { d.week = v; update(); }),
+        h('p', { class: 'form-note' }, 'As in weeks 1 to 4 of a block. The last adds a 12 s pull to each ladder.')),
+      h('div', { class: 'form-row' }, h('span', { class: 'form-label' }, 'Hands'), handsPicker(d, () => grips.render())),
+      h('div', { class: 'form-row' }, h('span', { class: 'form-label' }, 'Grips and loads'), loadsNote(), grips.el),
+      lengthNote,
+      h('button', { class: 'btn primary wide', type: 'submit' }, 'Start session')),
+  );
+  return null;
+}
+
+// ---- load test ---------------------------------------------------------------------------------
+let testDraft = null;
+function testSetupView(view) {
+  testDraft ??= { hands: draft?.hands || single?.hands || 'LR', grips: (draft?.grips || single?.grips || DEFAULT_GRIPS.map((name) => ({ name }))).map((g) => ({ name: g.name, targets: {} })) };
+  const d = testDraft;
+  const opts = settings.strengthOptions();
+  const lengthNote = h('p', { class: 'form-note' });
+  const update = () => (lengthNote.textContent = `About ${Math.max(1, Math.round(strengthSessionLength(strengthTestPlan({ hands: d.hands, grips: d.grips }, opts), opts) / 60))} minutes, after a full warm-up.`);
+  const grips = gripEditor(d, { withLoads: false, opts, onChange: update });
+  const submit = (e) => {
+    e.preventDefault();
+    const gs = d.grips.map((g) => ({ name: (g.name || '').trim() || 'Grip', targets: {} }));
+    startRun({ mode: 'test', hands: d.hands, grips: gs, back: '#strength/test' });
+  };
+  put(view,
+    h('header', { class: 'screen-head' },
+      h('a', { class: 'back-btn', href: '#strength' }, '‹ Max strength'),
+      h('h1', {}, 'Load test', infoButton()),
+      h('p', { class: 'lede' }, `One all-out ${STRENGTH_TEST.work} s pull per grip and hand. Your ladder load is the force you still hold over the last ${STRENGTH_TEST.tail} s.`)),
+    h('form', { class: 'form', onsubmit: submit },
+      h('ul', { class: 'checklist' },
+        h('li', {}, 'Warm up fully first. The Warm-up tab works for this.'),
+        h('li', {}, `Pull as hard as you can for the whole ${STRENGTH_TEST.work} s. The force will fade: that's the point.`),
+        h('li', {}, 'About 3 minutes rest between pulls on the same hand. Use the grips you will train, in the same order.')),
+      h('div', { class: 'form-row' }, h('span', { class: 'form-label' }, 'Hands'), handsPicker(d, () => grips.render())),
+      h('div', { class: 'form-row' }, h('span', { class: 'form-label' }, 'Grips'), grips.el),
+      lengthNote,
+      h('button', { class: 'btn primary wide', type: 'submit' }, 'Start the test')),
+  );
   return null;
 }
 
@@ -367,18 +477,28 @@ async function startSession(block, chosen) {
     if (!go) return;
   }
   const grips = block.meta.grips.map((g, gi) => ({ name: g.name, targets: { ...chosen[gi] } }));
+  startRun({ mode: 'block', block, hands: block.meta.hands, grips, index: block.log.length, early: plan.tooSoon, suggested: block.meta.grips.map((g) => ({ ...g.targets })), back: `#strength/${block.id}` });
+}
+
+/** mode: 'block' (a block session), 'single' (outside any block) or 'test' (the load test). */
+function startRun({ mode, block = null, hands, grips, index = 0, early = false, suggested = null, back }) {
+  const opts = settings.strengthOptions();
+  const test = mode === 'test';
   run = {
-    blockId: block.id,
+    mode,
+    back,
+    blockId: block?.id || null,
     block,
+    hands,
     opts,
-    early: plan.tooSoon,
-    stage: settings.get('strengthInfoHidden') ? 'preflight' : 'info',
+    early,
+    stage: test || settings.get('strengthInfoHidden') ? 'preflight' : 'info',
     locked: false,
-    index: block.log.length,
+    index,
     grips,
-    suggested: block.meta.grips.map((g) => ({ ...g.targets })),
-    week: strengthWeek(block.log.length, opts),
-    plan: strengthPlan({ index: block.log.length, hands: block.meta.hands, grips }, opts),
+    suggested,
+    week: test ? null : strengthWeek(index, opts),
+    plan: test ? strengthTestPlan({ hands, grips }, opts) : strengthPlan({ index, hands, grips }, opts),
     record: null,
     setIdx: 0,
     live: null,
@@ -389,20 +509,21 @@ async function startSession(block, chosen) {
 }
 
 function lockAndCreate() {
-  const b = run.block;
+  const test = run.mode === 'test';
   run.locked = true;
   run.record = {
-    id: newId('strengths'),
-    type: 'strength-session',
+    id: newId(test ? 'strengtht' : 'strengths'),
+    type: test ? 'strength-test' : 'strength-session',
     status: 'running',
     createdAt: Date.now(),
     date: today(),
-    blockId: b.id,
-    sessionIndex: run.index,
+    blockId: run.blockId,
+    single: run.mode === 'single' || undefined,
+    sessionIndex: run.mode === 'block' ? run.index : null,
     early: run.early,
-    protocol: '3-6-9',
-    week: run.week.week,
-    hands: b.meta.hands,
+    protocol: test ? 'load-test' : '3-6-9',
+    week: run.week?.week ?? null,
+    hands: run.hands,
     grips: run.grips,
     suggested: run.suggested,
     plan: run.plan,
@@ -423,9 +544,9 @@ function mountRunner(view) {
   // Back before the first set, or after saving, goes to the block page (like Cancel / Done).
   backHook.fn = () => {
     if (!run || run.locked) return false;
-    const id = run.blockId;
+    const back = run.back;
     endRun();
-    nav(`#strength/${id}`);
+    nav(back);
     return true;
   };
   let cleanup = null;
@@ -441,13 +562,14 @@ function mountRunner(view) {
   return () => cleanup?.();
 }
 
-const itemLabel = (it) => `${it.gripName} · ladder ${it.set + 1} of ${it.sets}${it.hand === 'B' ? '' : ` · ${HANDS[it.hand]}`}`;
+const itemLabel = (it) => (it.test ? `${it.gripName}${it.hand === 'B' ? '' : ` · ${HANDS[it.hand]}`} · all out` : `${it.gripName} · ladder ${it.set + 1} of ${it.sets}${it.hand === 'B' ? '' : ` · ${HANDS[it.hand]}`}`);
+const kicker = () => (run.mode === 'test' ? 'Load test' : run.mode === 'single' ? `Single session · ${weekLine(run.week)}` : `Session ${run.index + 1} · ${blockTitle(run.block)}`);
 const stepHead = (title, lede, back) => h('header', { class: 'screen-head' },
   back || null,
-  h('p', { class: 'step-kicker' }, `Session ${run.index + 1} · ${blockTitle(run.block)}`),
+  h('p', { class: 'step-kicker' }, kicker()),
   h('h1', {}, title),
   lede ? h('p', { class: 'lede' }, lede) : null);
-const cancelLink = () => h('button', { class: 'back-btn', onclick: () => { const id = run.blockId; endRun(); nav(`#strength/${id}`); } }, '‹ Cancel');
+const cancelLink = () => h('button', { class: 'back-btn', onclick: () => { const back = run.back; endRun(); nav(back); } }, '‹ Cancel');
 
 function infoView(view, go) {
   const hide = h('input', { type: 'checkbox' });
@@ -468,14 +590,14 @@ function preflightView(view, go) {
   const gap = h('div', { class: 'kv' });
   const status = h('p', { class: 'signal-status' });
   const begin = () => { lockAndCreate(); startSet(); go('set'); };
-  const startBtn = h('button', { class: 'btn primary wide start-btn', disabled: true, onclick: begin }, 'Start first ladder');
+  const startBtn = h('button', { class: 'btn primary wide start-btn', disabled: true, onclick: begin }, run.mode === 'test' ? 'Start first pull' : 'Start first ladder');
   const anyway = h('button', { class: 'link-btn', hidden: true, onclick: begin }, 'Signal is uneven. Start anyway');
   const connectBtn = h('button', { class: 'btn ghost wide', onclick: () => connectScale() }, 'Connect scale');
   const openedAt = now();
   const first = run.plan[0];
   source.simQuiet(true);
   put(view,
-    stepHead('Signal check', `First: ${itemLabel(first)}, ${forceU(first.target)}.`, settings.get('strengthInfoHidden') ? cancelLink() : h('button', { class: 'back-btn', onclick: () => go('info') }, '‹ Info')),
+    stepHead('Signal check', `First: ${itemLabel(first)}, ${forceU(first.target)}.`, settings.get('strengthInfoHidden') || run.mode === 'test' ? cancelLink() : h('button', { class: 'back-btn', onclick: () => go('info') }, '‹ Info')),
     h('div', { class: 'signal-card' }, h('div', { class: 'ring-wrap' }, ring, ringNum), h('div', { class: 'kvs' }, rate, gap, reading)),
     status,
     connectBtn,
@@ -551,11 +673,12 @@ function startSet() {
   run.record.sets.push(set);
   const w = repWindow(protocol.reps - 1, protocol);
   run.live = {
-    t0, set, protocol, band: strengthBand(it.target, o), end: w.end + 1.5, lastPhase: null, hiddenAt: null,
+    t0, set, protocol, band: it.test ? null : strengthBand(it.target, o), end: w.end + 1.5, lastPhase: null, hiddenAt: null,
     cancelAudio: settings.get('sound') ? scheduleCF(t0, protocol) : () => {},
   };
   source.simQuiet(false);
-  source.simStartStrength(t0, protocol, it.target, it.set === it.sets - 1 && it.hand !== 'L');
+  if (it.test) source.simStartTest(t0, protocol);
+  else source.simStartStrength(t0, protocol, it.target, it.set === it.sets - 1 && it.hand !== 'L');
   source.addEventListener('sample', onSetSample);
   document.addEventListener('visibilitychange', onVisibility);
   window.addEventListener('pagehide', onPageHide);
@@ -600,9 +723,14 @@ function finishSet(status) {
   set.status = status;
   set.repsCompleted = status === 'complete' ? L.protocol.reps : pullsDone(el, L.protocol);
   set.endedAt = Date.now();
-  const a = analyzeStrengthSet(set.samples, { ...run.opts, target: set.target, protocol: set.protocol, repsCompleted: set.repsCompleted });
-  set.repsHit = a.hits;
-  set.allHit = a.allHit;
+  if (run.plan[run.setIdx].test) {
+    const t = analyzeLoadTest(set.samples, { ...run.opts, protocol: set.protocol });
+    Object.assign(set, { peak: t.peak, hold: t.hold, load: status === 'complete' ? t.load : null });
+  } else {
+    const a = analyzeStrengthSet(set.samples, { ...run.opts, target: set.target, protocol: set.protocol, repsCompleted: set.repsCompleted });
+    set.repsHit = a.hits;
+    set.allHit = a.allHit;
+  }
   if (status === 'aborted') {
     set.events.push({ type: 'aborted', t: el });
     run.record.aborted = true;
@@ -638,12 +766,14 @@ function setView(view, go) {
   const numEl = h('div', { class: 'big-num' });
   const gauge = new Gauge({ size: 300, stroke: 20, center: h('div', { class: 'gauge-center' }, numEl, h('div', { class: 'big-unit' }, unit())) });
   const bandEl = h('b');
+  const peakEl = h('b');
+  let peak = 0;
   const stateEl = h('b', { class: 'band-state' });
   const cue = h('div', { class: 'run-cue' });
   const panel = h('div', { class: 'run-panel' }, gauge.el,
     h('div', { class: 'run-stats' },
-      h('div', {}, h('span', {}, 'Target'), h('b', {}, force(it.target))),
-      h('div', {}, h('span', {}, 'At target, this pull'), bandEl),
+      it.test ? h('div', {}, h('span', {}, 'Peak'), peakEl) : h('div', {}, h('span', {}, 'Target'), h('b', {}, force(it.target))),
+      h('div', {}, h('span', {}, it.test ? `Last ${STRENGTH_TEST.tail} s` : 'At target, this pull'), bandEl),
       h('div', {}, h('span', {}, 'Now'), stateEl)));
   const abortBtn = holdButton('Hold to stop', 1500, () => finishSet('aborted'), 'abort');
   put(view,
@@ -680,14 +810,31 @@ function setView(view, go) {
     const sig = source.signal();
     stale.className = `stale-ind ${sig.state}`;
     stale.textContent = sig.state === 'stale' ? `Signal ${sig.since.toFixed(1)} s` : sig.state === 'lost' ? `No signal ${Math.floor(sig.since)} s` : sig.state === 'live' ? 'Live' : 'Waiting';
-    cue.textContent = ph.phase === 'countdown' ? 'Hands off. Then load smoothly to the target.' : '';
+    cue.textContent = ph.phase === 'countdown' ? (it.test ? `Hands off. Then pull as hard as you can for all ${P.work} s.` : 'Hands off. Then load smoothly to the target.') : '';
     cue.style.visibility = cue.textContent ? '' : 'hidden'; // keep its space so the panel never moves
 
     const v = source.value ?? 0;
     numEl.textContent = force(Math.abs(v) < 0.05 ? 0 : v);
+    const pulling = ph.phase === 'pull' && !tail;
+    if (it.test) {
+      // All out: no target. Show the peak, and the running mean over the last few seconds of the pull.
+      if (pulling) peak = Math.max(peak, v);
+      gauge.setMax(niceMax(Math.max(peak, v, 20), 10));
+      gauge.set(Math.max(0, v), { peak: peak || null, target: null, band: null });
+      peakEl.textContent = peak ? force(peak) : '—';
+      const ws = repWindow(0, P);
+      const lo = ws.end - STRENGTH_TEST.tail;
+      stateEl.textContent = !pulling ? '—' : el < lo ? 'All out' : 'Hold on!';
+      stateEl.className = `band-state ${pulling ? 'in' : ''}`;
+      if (pulling && el > STRENGTH_TEST.tail + 0.3) {
+        const a = analyzeLoadTest(live.set.samples.filter(([t]) => t <= Math.min(el, ws.end)), { ...run.opts, protocol: { ...P, work: Math.min(P.work, el) } });
+        bandEl.textContent = a.hold != null ? force(a.hold) : '—';
+      } else if (!pulling && el < 0) bandEl.textContent = '—';
+      raf = requestAnimationFrame(frame);
+      return;
+    }
     gauge.setMax(niceMax(Math.max(it.target * 1.3, v), 10));
     gauge.set(Math.max(0, v), { target: it.target, band: [band.lo, band.hi], peak: null });
-    const pulling = ph.phase === 'pull' && !tail;
     const st = v >= band.lo ? 'in' : 'low';
     stateEl.textContent = !pulling ? '—' : st === 'in' ? 'At target' : 'Pull harder';
     stateEl.className = `band-state ${pulling ? st : ''}`;
@@ -713,44 +860,52 @@ function betweenView(view, go) {
   const o = run.opts;
   const set = run.record.sets[run.record.sets.length - 1];
   const it = run.plan[run.setIdx];
-  const a = analyzeStrengthSet(set.samples, { ...o, target: set.target, protocol: set.protocol, repsCompleted: set.repsCompleted });
+  const test = !!it.test;
+  const a = test ? null : analyzeStrengthSet(set.samples, { ...o, target: set.target, protocol: set.protocol, repsCompleted: set.repsCompleted });
   const next = run.ending ? null : run.plan[run.setIdx + 1];
+  const unitWord = test ? 'pull' : 'ladder';
+  const saveWord = test ? 'Save the test' : 'Save session';
   const nextBtn = h('button', { class: 'btn primary wide start-btn' });
   const timerEl = h('div', { class: 'rest-clock' });
   const skip = holdButton('Hold to skip rest', 1200, () => { run.restEnd = now(); });
   const endLink = h('button', { class: 'link-btn', onclick: async () => {
-    if (!(await confirmSheet('End the session here?', 'The remaining ladders are skipped. The session still counts if you did at least one pull.', 'End session'))) return;
+    if (!(await confirmSheet(test ? 'End the test here?' : 'End the session here?', test ? 'The remaining pulls are skipped. Loads are saved for the pulls you finished.' : 'The remaining ladders are skipped. The session still counts if you did at least one pull.', test ? 'End test' : 'End session'))) return;
     run.record.endedEarly = true;
     run.ending = 'ended';
     go('between');
-  } }, 'End the session here');
+  } }, test ? 'End the test here' : 'End the session here');
   const sig = h('p', { class: 'muted small center' });
   let saving = false;
 
   const refresh = () => {
     const restLeft = run.restEnd == null ? 0 : run.restEnd - now();
     if (run.ending) {
-      nextBtn.textContent = saving ? 'Saving…' : 'Save session';
+      nextBtn.textContent = saving ? 'Saving…' : saveWord;
       nextBtn.disabled = saving;
     } else {
-      nextBtn.textContent = 'Start next ladder';
+      nextBtn.textContent = `Start next ${unitWord}`;
       nextBtn.disabled = restLeft > 0 || source.mode === 'none';
     }
     endLink.hidden = !!run.ending;
   };
 
-  const repChips = h('div', { class: 'rep-chips' }, a.reps.map((r) => h('span', { class: `rep-chip ${r.hit ? 'hit' : 'miss'}`, title: r.flags.join(' ') },
+  const testCard = test ? h('div', { class: 'stats' },
+    h('div', { class: 'stat' }, h('div', { class: 'stat-label' }, 'Peak'), h('div', { class: 'stat-value' }, forceU(set.peak))),
+    h('div', { class: 'stat' }, h('div', { class: 'stat-label' }, `Held, last ${STRENGTH_TEST.tail} s`), h('div', { class: 'stat-value' }, forceU(set.hold))),
+    h('div', { class: 'stat' }, h('div', { class: 'stat-label' }, 'Ladder load'), h('div', { class: 'stat-value' }, set.load ? forceU(set.load) : '—'))) : null;
+  const repChips = test ? null : h('div', { class: 'rep-chips' }, a.reps.map((r) => h('span', { class: `rep-chip ${r.hit ? 'hit' : 'miss'}`, title: r.flags.join(' ') },
     h('b', {}, `${r.work}s`), `${Math.round(r.timeAtTarget * 100)}%`)));
 
   put(view,
     h('header', { class: 'screen-head' },
-      h('p', { class: 'step-kicker' }, `Session ${run.index + 1} · ladder ${run.setIdx + 1} of ${run.plan.length}`),
-      h('h1', {}, set.status === 'aborted' ? 'Ladder stopped' : 'Ladder done'),
-      h('p', { class: 'lede' }, `${itemLabel(it)}: ${a.hits} of ${set.protocol.reps} pulls at ${forceU(set.target)}.`)),
+      h('p', { class: 'step-kicker' }, `${kicker()} · ${unitWord} ${run.setIdx + 1} of ${run.plan.length}`),
+      h('h1', {}, set.status === 'aborted' ? `${test ? 'Pull' : 'Ladder'} stopped` : `${test ? 'Pull' : 'Ladder'} done`),
+      h('p', { class: 'lede' }, test ? `${itemLabel(it)}.${set.load ? '' : ' No load from this pull: it was stopped, or the signal was patchy.'}` : `${itemLabel(it)}: ${a.hits} of ${set.protocol.reps} pulls at ${forceU(set.target)}.`)),
+    testCard,
     repChips,
     next ? h('div', { class: 'rest-card' },
       h('div', { class: 'stat-label' }, 'Rest, then'),
-      h('p', { class: 'next-up' }, h('b', {}, itemLabel(next)), ` at ${forceU(next.target)}`),
+      h('p', { class: 'next-up' }, h('b', {}, itemLabel(next)), next.test ? `, ${next.protocol.work} s` : ` at ${forceU(next.target)}`),
       timerEl, skip) : null,
     next ? h('p', { class: 'muted small' }, 'Hands off the scale when you press Start: it re-zeroes, then counts down from 5.') : null,
     sig,
@@ -784,45 +939,85 @@ function betweenView(view, go) {
 
 async function saveSession() {
   const rec = run.record;
-  const block = (await db.get(run.blockId)) || run.block;
-  const counts = rec.sets.some((s) => s.repsCompleted > 0);
   rec.status = rec.aborted || rec.endedEarly ? 'aborted' : 'complete';
   rec.endedAt = Date.now();
-  const summary = strengthSummary({ plan: rec.plan, sets: rec.sets });
-  if (counts) {
-    block.log.push({ sessionId: rec.id, index: block.log.length, date: rec.date, week: rec.week, ladders: run.week.ladders, grips: summary });
-    rec.sessionIndex = block.log.length - 1;
-    // Keep any load changed on the block page for the rest of the block.
-    rec.grips.forEach((g, gi) => { if (block.meta.grips[gi]) block.meta.grips[gi].targets = { ...g.targets }; });
-    if (block.log.length >= block.meta.sessions) block.status = 'complete';
+  if (run.mode === 'test') {
+    const loads = rec.sets.map((s) => ({ grip: s.grip, gripName: s.gripName, hand: s.hand, peak: s.peak, hold: s.hold, load: s.load }));
+    rec.result = { counts: loads.some((x) => x.load > 0), loads };
+    await db.put(rec);
+    run.locked = false;
+    return;
   }
+  const counts = rec.sets.some((s) => s.repsCompleted > 0);
+  const summary = strengthSummary({ plan: rec.plan, sets: rec.sets });
   rec.result = { counts, summary };
+  if (run.mode === 'block') {
+    const block = (await db.get(run.blockId)) || run.block;
+    if (counts) {
+      block.log.push({ sessionId: rec.id, index: block.log.length, date: rec.date, week: rec.week, ladders: run.week.ladders, grips: summary });
+      rec.sessionIndex = block.log.length - 1;
+      // Keep any load changed on the block page for the rest of the block.
+      rec.grips.forEach((g, gi) => { if (block.meta.grips[gi]) block.meta.grips[gi].targets = { ...g.targets }; });
+      if (block.log.length >= block.meta.sessions) block.status = 'complete';
+    }
+    await db.put(block);
+    run.block = block;
+  }
   await db.put(rec);
-  await db.put(block);
-  run.block = block;
   run.locked = false;
 }
 
 function resultView(view) {
   const rec = run.record;
   const res = rec.result;
-  const block = run.block;
-  const plan = planFor(block, run.opts);
-  const leave = () => { const id = run.blockId; endRun(); nav(`#strength/${id}`); };
+  const leave = () => { const back = run.mode === 'block' ? run.back : '#strength'; endRun(); nav(back); };
+  const viewData = h('button', { class: 'link-btn', onclick: () => { const id = rec.id; endRun(); nav(`#strength-session/${id}`); } }, 'View the data');
+  if (run.mode === 'test') {
+    const loads = res.loads.filter((x) => x.load > 0);
+    // Hand the loads to the forms: a new block, or a single session.
+    const toForm = (into) => {
+      const grips = rec.grips.map((g, gi) => ({ name: g.name, targets: Object.fromEntries(loads.filter((x) => x.grip === gi).map((x) => [x.hand, x.load])) }));
+      return { ...into, hands: rec.hands, grips };
+    };
+    put(view,
+      h('header', { class: 'screen-head' }, h('p', { class: 'step-kicker' }, 'Load test'), h('h1', {}, 'Your ladder loads')),
+      loadTable(res.loads),
+      h('p', { class: 'muted small' }, `Each load is the force you still held over the last ${STRENGTH_TEST.tail} s of a ${STRENGTH_TEST.work} s all-out pull${run.opts.testPct < 100 ? `, × ${run.opts.testPct} %` : ''}, rounded down to 0.5 kg. The new block and single session forms offer them for the next 60 days.`),
+      h('div', { class: 'sticky-cta' },
+        h('button', { class: 'btn primary wide', disabled: !loads.length, onclick: () => { draft = toForm(freshDraft()); endRun(); nav('#strength/new'); } }, 'New block with these loads'),
+        h('button', { class: 'btn ghost wide', disabled: !loads.length, onclick: () => { single = toForm(single || { week: 0 }); endRun(); nav('#strength/single'); } }, 'Single session with these loads'),
+        h('button', { class: 'link-btn', onclick: leave }, 'Done'),
+        viewData),
+    );
+    return;
+  }
   const hit = rec.sets.reduce((n, s) => n + (s.repsHit || 0), 0);
   const planned = rec.plan.reduce((n, it) => n + it.reps, 0);
-  const nextWk = plan.nextIndex != null ? strengthWeek(plan.nextIndex, run.opts) : null;
+  let next = null;
+  if (run.mode === 'block') {
+    const block = run.block;
+    const plan = planFor(block, run.opts);
+    const nextWk = plan.nextIndex != null ? strengthWeek(plan.nextIndex, run.opts) : null;
+    next = block.status === 'complete' ? h('p', { class: 'ok-note' }, 'That was the last session of the block. Retest each grip with the load test, then start the next block.')
+      : plan.nextDate ? h('p', { class: 'lede' }, `Next session: ${fmtDate(plan.nextDate)} (${relDay(plan.nextDate)}). ${weekLine(nextWk)}.`) : null;
+  }
   put(view,
-    h('header', { class: 'screen-head' }, h('p', { class: 'step-kicker' }, `Session ${(rec.sessionIndex ?? 0) + 1} · ${weekLine(run.week)}`), h('h1', {}, 'Session saved')),
+    h('header', { class: 'screen-head' }, h('p', { class: 'step-kicker' }, kicker()), h('h1', {}, 'Session saved')),
     h('div', { class: 'stats' }, h('div', { class: 'stat' }, h('div', { class: 'stat-label' }, 'Pulls at target'), h('div', { class: 'stat-value' }, `${hit}/${planned}`))),
-    !res.counts ? h('div', { class: 'decision repeat' }, h('h2', {}, "Doesn't count"), h('p', {}, 'No pulls were done, so the block is unchanged.')) : summaryTable(res.summary, rec.grips),
-    block.status === 'complete' ? h('p', { class: 'ok-note' }, 'That was the last session of the block. Retest each grip, then start the next block.')
-      : plan.nextDate ? h('p', { class: 'lede' }, `Next session: ${fmtDate(plan.nextDate)} (${relDay(plan.nextDate)}). ${weekLine(nextWk)}.`) : null,
+    !res.counts ? h('div', { class: 'decision repeat' }, h('h2', {}, "Doesn't count"), h('p', {}, run.mode === 'block' ? 'No pulls were done, so the block is unchanged.' : 'No pulls were done.')) : summaryTable(res.summary, rec.grips),
+    next,
     h('p', { class: 'muted small' }, REST_DAYS),
     h('div', { class: 'sticky-cta' },
       h('button', { class: 'btn primary wide', onclick: leave }, 'Done'),
-      h('button', { class: 'link-btn', onclick: () => { const id = rec.id; endRun(); nav(`#strength-session/${id}`); } }, 'View the data')),
+      viewData),
   );
+}
+
+function loadTable(loads) {
+  return h('table', { class: 'rep-table' },
+    h('thead', {}, h('tr', {}, ['Grip', 'Hand', 'Peak', `Last ${STRENGTH_TEST.tail} s`, 'Load'].map((c) => h('th', {}, c)))),
+    h('tbody', {}, (loads || []).map((x) => h('tr', { class: x.load ? '' : 'bad' },
+      h('td', {}, x.gripName), h('td', {}, x.hand), h('td', {}, force(x.peak)), h('td', {}, x.hold != null ? force(x.hold) : '—'), h('td', {}, x.load ? force(x.load) : '—')))));
 }
 
 function summaryTable(summary, grips) {
@@ -838,11 +1033,23 @@ function summaryTable(summary, grips) {
 export function mountStrengthSession(view, id) {
   let ro = null;
   db.get(id).then(async (r) => {
-    if (!r || r.type !== 'strength-session') return put(view, h('p', { class: 'empty' }, 'This record no longer exists.'), h('a', { class: 'back-btn', href: '#history' }, '‹ History'));
+    if (!r || (r.type !== 'strength-session' && r.type !== 'strength-test')) return put(view, h('p', { class: 'empty' }, 'This record no longer exists.'), h('a', { class: 'back-btn', href: '#history' }, '‹ History'));
     const block = await db.get(r.blockId);
     const o = { ...(r.options || {}) };
     const canvases = [];
+    const isTest = r.type === 'strength-test';
     const setBlocks = (r.sets || []).map((set) => {
+      if (isTest) {
+        const t = analyzeLoadTest(set.samples || [], { ...o, protocol: set.protocol });
+        const name = `${set.gripName}${set.hand === 'B' ? '' : ` · ${HANDS[set.hand]}`}`;
+        const canvas = h('canvas', { class: 'chart', role: 'img', 'aria-label': `${name} load test force trace` });
+        // The dashed line and band mark the force held over the last seconds, which sets the load.
+        canvases.push([canvas, set, { band: null, target: t.hold || 0 }]);
+        return h('section', { class: 'set-detail' },
+          h('h2', { class: 'chart-title' }, `${name}: load ${t.load ? forceU(t.load) : '—'}`),
+          h('p', { class: 'chart-legend' }, [`peak ${forceU(t.peak)}`, `last ${STRENGTH_TEST.tail} s ${t.hold != null ? forceU(t.hold) : '—'}`, t.valid ? null : 'patchy or not pulled', set.status !== 'complete' ? set.status : null].filter(Boolean).join(' · ')),
+          canvas);
+      }
       const a = analyzeStrengthSet(set.samples || [], { ...o, target: set.target, protocol: set.protocol, repsCompleted: set.repsCompleted });
       const name = `${set.gripName} · ${set.protocol?.works ? 'ladder' : 'set'} ${set.set + 1}${set.hand === 'B' ? '' : ` · ${HANDS[set.hand]}`}`;
       const canvas = h('canvas', { class: 'chart', role: 'img', 'aria-label': `${name} force trace with the target` });
@@ -861,23 +1068,23 @@ export function mountStrengthSession(view, id) {
     put(view,
       h('header', { class: 'screen-head' },
         h('a', { class: 'back-btn', href: '#history' }, '‹ History'),
-        h('h1', {}, r.level ? 'Strength (old routine)' : blockTitle(), status),
-        h('p', { class: 'lede' }, [dateTime(r.createdAt), `session ${(r.sessionIndex ?? 0) + 1}`, r.week != null ? `week ${r.week + 1}` : null, STRENGTH_HANDS[r.hands]?.toLowerCase(), r.early ? 'early' : null, r.source === 'sim' ? 'Simulated' : null].filter(Boolean).join(' · '))),
-      r.result?.summary && r.result.counts ? summaryTable(r.result.summary, r.grips) : r.result && !r.result.counts ? h('div', { class: 'decision repeat' }, h('h2', {}, "Didn't count")) : null,
+        h('h1', {}, isTest ? 'Load test' : r.level ? 'Strength (old routine)' : r.single ? 'Single session' : blockTitle(), status),
+        h('p', { class: 'lede' }, [dateTime(r.createdAt), isTest || r.single ? null : `session ${(r.sessionIndex ?? 0) + 1}`, r.week != null ? `week ${r.week + 1}` : null, STRENGTH_HANDS[r.hands]?.toLowerCase(), r.early ? 'early' : null, r.source === 'sim' ? 'Simulated' : null].filter(Boolean).join(' · '))),
+      isTest ? loadTable(r.result?.loads || []) : r.result?.summary && r.result.counts ? summaryTable(r.result.summary, r.grips) : r.result && !r.result.counts ? h('div', { class: 'decision repeat' }, h('h2', {}, "Didn't count")) : null,
       block ? h('a', { class: 'link-btn', href: `#strength/${block.id}` }, `Open the block (${blockTitle(block)})`) : null,
       ...setBlocks,
-      h('p', { class: 'muted small' }, `At target from ${o.tolPct ?? '—'} % under; a pull is done at ≥ ${o.hitPct ?? '—'} % of it at target${o.loadIn != null ? `, after ${o.loadIn} s to load up` : ''}.`),
+      isTest ? h('p', { class: 'muted small' }, `Load = force held over the last ${STRENGTH_TEST.tail} s of a ${STRENGTH_TEST.work} s all-out pull${(o.testPct ?? 100) < 100 ? ` × ${o.testPct} %` : ''}, rounded down to 0.5 kg.`) : h('p', { class: 'muted small' }, `At target from ${o.tolPct ?? '—'} % under; a pull is done at ≥ ${o.hitPct ?? '—'} % of it at target${o.loadIn != null ? `, after ${o.loadIn} s to load up` : ''}.`),
       h('div', { class: 'export-bar' },
         h('button', { class: 'btn ghost', onclick: () => shareFile(`force-strength-session-${stamp()}.json`, exportPayload([r]), 'application/json') }, icon('share', 18), 'JSON'),
         h('button', { class: 'btn ghost', onclick: () => shareFile(`force-strength-session-${stamp()}.csv`, recordsToCSV([r]), 'text/csv') }, icon('share', 18), 'CSV'),
         h('button', { class: 'btn danger-ghost', onclick: async () => {
-          if (!(await confirmSheet('Delete this session?', 'It is removed from this phone. The block keeps its summary line for it.'))) return;
+          if (!(await confirmSheet(isTest ? 'Delete this test?' : 'Delete this session?', isTest ? 'It is removed from this phone. Forms stop suggesting its loads.' : 'It is removed from this phone. A block keeps its summary line for it.'))) return;
           await db.delete(r.id);
           toast('Deleted');
           nav('#history');
         } }, icon('trash', 18), 'Delete')),
     );
-    const draw = () => canvases.forEach(([c, set, a]) => drawSetTrace(c, set.samples || [], { protocol: set.protocol, target: set.target, band: a.band }));
+    const draw = () => canvases.forEach(([c, set, a]) => drawSetTrace(c, set.samples || [], { protocol: set.protocol, target: a.target ?? set.target, band: a.band }));
     requestAnimationFrame(draw);
     ro = new ResizeObserver(() => draw());
     ro.observe(view);

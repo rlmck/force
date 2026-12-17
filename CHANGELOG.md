@@ -2,6 +2,11 @@
 
 `APP_VERSION` (core.js) and `package.json` follow the release. `VERSION` in `site/sw.js` gets a `-n` suffix that is bumped on every deploy.
 
+## 1.6.0 (sw `force-1.6.0-1`)
+
+- Max strength has a **load test**: one all-out 12 s pull per grip and hand. Your ladder load is the mean force over the last 3 s, rounded down to 0.5 kg (Inferred; `testPct` in Settings, 80–100 %). New blocks and single sessions offer these loads for 60 days.
+- **Single sessions** for Max strength and Rehab: set your loads and run one session outside any block. Saved to History, changes no block.
+
 ## 1.5.0 (sw `force-1.5.0-1`)
 
 - Max strength is now Steve Bechtel's **3-6-9 ladders**, replacing the book's Beginner, Intermediate and Advanced routines. A ladder is a 3 s, 6 s and 9 s pull with 30 s rests, 3 min between ladders. 4-week block, twice a week: 3, 4, then 5 ladders per grip, then 3 ladders with an extra 12 s pull, then retest. The load stays the same for the block.

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   STRENGTH_DEFAULTS, strengthOptions, strengthSessions, strengthWeek, ladderProtocol, strengthPlan, strengthSessionLength, strengthStart,
-  strengthBand, analyzeStrengthSet, strengthSummary, planSessions, recordsToCSV, repWindow, totalDuration, phaseAt, CF_PROTOCOL,
+  strengthBand, analyzeStrengthSet, strengthSummary, strengthTestPlan, analyzeLoadTest, STRENGTH_TEST, planSessions, recordsToCSV, repWindow, totalDuration, phaseAt, CF_PROTOCOL,
 } from '../site/js/core.js';
 import { runSimulatedStrengthSession } from '../tools/sim-strength.mjs';
 
@@ -112,4 +112,46 @@ test('simulated session end to end, and CSV rows', () => {
   const csv = recordsToCSV([rec]).trim().split('\n');
   assert.equal(csv.length, 1 + plan.reduce((n, p) => n + p.reps, 0));
   assert.match(csv[1], /strength-rep/);
+});
+
+test('load test plan: one 12 s pull per grip and hand, rests between', () => {
+  const plan = strengthTestPlan({ hands: 'LR', grips: [{ name: '20 mm' }, { name: 'Pinch' }] });
+  assert.deepEqual(plan.map((p) => `${p.gripName}/${p.hand}`), ['20 mm/L', '20 mm/R', 'Pinch/L', 'Pinch/R']);
+  assert.ok(plan.every((p) => p.test && p.target == null && p.protocol.work === STRENGTH_TEST.work && p.reps === 1));
+  assert.equal(plan.at(-1).restAfter, 0);
+  assert.ok(plan.slice(0, -1).every((p) => p.restAfter > 0));
+  assert.equal(strengthTestPlan({ hands: 'B', grips: [{ name: '20 mm' }] }).length, 1);
+});
+
+test('load test: hold = mean of the last 3 s, load rounded down to 0.5 kg', () => {
+  const protocol = { reps: 1, work: 12, rest: 3 };
+  const w = repWindow(0, protocol);
+  // Fades linearly from 50 kg to 35 kg over the pull: last 3 s average 36.875 kg.
+  const samples = [];
+  for (let t = w.start - 1; t <= w.end + 1 + 1e-9; t += 0.05) {
+    const tt = Math.round(t * 1000) / 1000;
+    samples.push([tt, tt >= w.start && tt <= w.end ? 50 - (15 * (tt - w.start)) / 12 : 0]);
+  }
+  const a = analyzeLoadTest(samples, { protocol });
+  assert.ok(a.valid);
+  assert.ok(Math.abs(a.hold - 36.875) < 0.2, `hold ${a.hold}`);
+  assert.ok(Math.abs(a.peak - 50) < 0.01);
+  assert.equal(a.load, 36.5);
+  assert.equal(analyzeLoadTest(samples, { protocol, testPct: 90 }).load, 33);
+  // No signal in the last 3 s: not valid, no load.
+  const cut = samples.filter(([t]) => t < w.end - 3);
+  const b = analyzeLoadTest(cut, { protocol });
+  assert.equal(b.valid, false);
+  assert.equal(b.load, null);
+});
+
+test('load test CSV rows', () => {
+  const protocol = { reps: 1, work: 12, rest: 3 };
+  const samples = [];
+  for (let t = -1; t <= 14; t += 0.1) samples.push([Math.round(t * 10) / 10, t >= 0 && t <= 12 ? 40 : 0]);
+  const rec = { id: 'strengtht-1', type: 'strength-test', createdAt: Date.now(), sets: [{ grip: 0, gripName: '20 mm', hand: 'L', protocol, samples }] };
+  const csv = recordsToCSV([rec]).trim().split('\n');
+  assert.equal(csv.length, 2);
+  assert.match(csv[1], /strength-test/);
+  assert.match(csv[1], /20 mm/);
 });

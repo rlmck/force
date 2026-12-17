@@ -138,6 +138,7 @@ export function mountRehab(view, arg) {
     return mountRunner(view);
   }
   if (arg === 'new') return newBlockView(view);
+  if (arg === 'single') return singleView(view);
   if (arg) return blockView(view, arg);
   return homeView(view);
 }
@@ -152,6 +153,8 @@ function homeView(view) {
       h('p', { class: 'lede' }, 'A 4-week, progressive finger pulley rehab block on the hangboard, guided by the scale. It is stage 4 of the five-stage rehab in ', h('i', {}, BOOK), '.')),
     list,
     h('a', { class: 'btn primary wide', href: '#rehab/new' }, 'New block'),
+    h('a', { class: 'btn ghost wide', href: '#rehab/single' }, 'Single session'),
+    h('p', { class: 'muted small' }, `A single session runs the same warm-up set and ${settings.rehabOptions().workSets} × ${settings.rehabOptions().protocol.reps} × ${settings.rehabOptions().protocol.work} s sets at a target you set, outside any block. It doesn't change a block's plan.`),
   );
   loadBlocks().then((blocks) => {
     if (!blocks.length) {
@@ -459,9 +462,41 @@ function lineChart(values, { fmt = String, unitLabel = '' } = {}) {
 // =================================================================================================
 // Starting a session
 // =================================================================================================
+// ---- single session, outside any block -----------------------------------------------------------
+let single = null;
+function singleView(view) {
+  single ??= { hand: 'L', target: '', grip: DEFAULT_GRIP };
+  const d = single;
+  const target = h('input', { class: 'field', type: 'number', inputmode: 'decimal', step: '0.5', min: '0.5', placeholder: 'kg', value: d.target });
+  target.addEventListener('input', () => (d.target = target.value));
+  const grip = h('input', { class: 'field', type: 'text', value: d.grip });
+  grip.addEventListener('input', () => (d.grip = grip.value));
+  const submit = async (e) => {
+    e.preventDefault();
+    const t = num(d.target);
+    if (!(t > 0)) return toast('Set a target in kg.', 3000);
+    // A stand-in block, never saved: the runner reads its hand and grip, and saveSession skips the progression.
+    const pseudo = { id: null, single: true, status: 'active', meta: { name: '', hand: d.hand, finger: '', grip: d.grip.trim() || DEFAULT_GRIP }, log: [], nextTarget: t };
+    await startSession(pseudo, t);
+  };
+  put(view,
+    h('header', { class: 'screen-head' },
+      h('a', { class: 'back-btn', href: '#rehab' }, '‹ Rehab'),
+      h('h1', {}, 'Single session', safetyButton()),
+      h('p', { class: 'lede' }, `A warm-up set, then ${settings.rehabOptions().workSets} × ${settings.rehabOptions().protocol.reps} × ${settings.rehabOptions().protocol.work} s at your target, outside any block. Saved to History.`)),
+    h('form', { class: 'form', onsubmit: submit },
+      h('div', { class: 'form-row' }, h('span', { class: 'form-label' }, 'Injured hand'),
+        segmented([{ label: 'Left', value: 'L' }, { label: 'Right', value: 'R' }], d.hand, (v) => (d.hand = v))),
+      field('Target, kg', target, h('p', { class: 'form-note' }, 'Start very light: "extremely low load (perhaps just the weight of the limb)" (p. 182). Raise with care: going slightly too hard usually costs weeks (p. 183).')),
+      field('Grip', grip, h('p', { class: 'form-note' }, GRIP_NOTE)),
+      h('button', { class: 'btn primary wide', type: 'submit' }, 'Start session')),
+  );
+  return null;
+}
+
 async function startSession(block, target = block.nextTarget) {
   const opts = settings.rehabOptions();
-  const plan = planFor(block, opts);
+  const plan = block.single ? { tooSoon: false } : planFor(block, opts);
   if (plan.tooSoon) {
     const body = block.log.length
       ? `Only ${plan.restDays} full rest day${plan.restDays === 1 ? '' : 's'} since the last session. The plan uses ${opts.spacingDays - 1} full rest days between sessions. The next session is planned for ${fmtDate(plan.earliest)}.`
@@ -471,6 +506,8 @@ async function startSession(block, target = block.nextTarget) {
   }
   const sopts = settings.strengthOptions();
   run = {
+    single: !!block.single,
+    back: block.single ? '#rehab/single' : `#rehab/${block.id}`,
     blockId: block.id,
     block,
     opts,
@@ -529,7 +566,8 @@ function lockAndCreate() {
     createdAt: Date.now(),
     date: today(),
     blockId: b.id,
-    sessionIndex: run.index,
+    single: run.single || undefined,
+    sessionIndex: run.single ? null : run.index,
     early: run.early,
     meta: { name: b.meta.name, hand: b.meta.hand, finger: b.meta.finger, grip: run.grip },
     target: run.target,
@@ -558,9 +596,9 @@ function mountRunner(view) {
   // Back before the first set, or after saving, goes to the block page (like Cancel / Done).
   backHook.fn = () => {
     if (!run || run.locked) return false;
-    const id = run.blockId;
+    const back = run.back;
     endRun();
-    nav(`#rehab/${id}`);
+    nav(back);
     return true;
   };
   let cleanup = null;
@@ -576,12 +614,13 @@ function mountRunner(view) {
   return () => cleanup?.();
 }
 
+const kicker = () => (run.single ? `Single session · ${HANDS[run.block.meta.hand]} hand` : `Session ${run.index + 1} · ${blockTitle(run.block)}`);
 const stepHead = (title, lede, back) => h('header', { class: 'screen-head' },
   back || null,
-  h('p', { class: 'step-kicker' }, `Session ${run.index + 1} · ${blockTitle(run.block)}`),
+  h('p', { class: 'step-kicker' }, kicker()),
   h('h1', {}, title),
   lede ? h('p', { class: 'lede' }, lede) : null);
-const cancelLink = () => h('button', { class: 'back-btn', onclick: () => { const id = run.blockId; endRun(); nav(`#rehab/${id}`); } }, '‹ Cancel');
+const cancelLink = () => h('button', { class: 'back-btn', onclick: () => { const back = run.back; endRun(); nav(back); } }, '‹ Cancel');
 
 // 1. Everything to know, on one page (can be hidden for next time)
 function infoView(view, go) {
@@ -939,7 +978,7 @@ function betweenView(view, go) {
 
   put(view, 
     h('header', { class: 'screen-head' },
-      h('p', { class: 'step-kicker' }, `Session ${run.index + 1} · ${blockTitle(run.block)}`),
+      h('p', { class: 'step-kicker' }, kicker()),
       h('h1', {}, set.status === 'aborted' ? `${label}: stopped` : set.sharp && set.status === 'sharp' ? `${label}: stopped` : `${label} done`),
       h('p', { class: 'lede' }, `${a.hits} of ${set.protocol.reps} reps in the band (${force(a.band.lo)}–${force(a.band.hi)} ${unit()}).${a.overshoots.length ? ` Overshoot on rep ${a.overshoots.map((i) => i + 1).join(', ')}: load more slowly.` : ''}`)),
     repChips,
@@ -981,7 +1020,7 @@ function betweenView(view, go) {
 async function saveSession() {
   const o = run.opts;
   const rec = run.record;
-  const block = (await db.get(run.blockId)) || run.block;
+  const block = run.single ? run.block : (await db.get(run.blockId)) || run.block;
   const sum = summarizeRehabSession(rec.sets, o);
   const painIssue = sum.sharp || (sum.maxPain != null && sum.maxPain >= o.painDropMin);
   const counts = sum.workSetsDone > 0 || painIssue;
@@ -996,7 +1035,7 @@ async function saveSession() {
   rec.notes = run.notes.trim();
   rec.endedAt = Date.now();
   let decision = null;
-  if (counts) {
+  if (counts && !run.single) {
     decision = nextTarget(rec.target, { ...sum, prevDrops: block.drops || 0 }, o);
     block.log.push({ sessionId: rec.id, index: block.log.length, date: rec.date, target: rec.target, repsHit: sum.repsHit, planned: sum.planned, maxPain: sum.maxPain, sharp: sum.sharp, action: decision.action, next: decision.target, reason: decision.reason });
     rec.sessionIndex = block.log.length - 1;
@@ -1008,7 +1047,7 @@ async function saveSession() {
   }
   rec.result = { ...sum, counts, action: decision?.action ?? null, next: decision?.target ?? null, reason: decision?.reason ?? null };
   await db.put(rec);
-  await db.put(block);
+  if (!run.single) await db.put(block);
   run.block = block;
   run.locked = false;
 }
@@ -1018,10 +1057,12 @@ function resultView(view) {
   const rec = run.record;
   const res = rec.result;
   const block = run.block;
-  const plan = planFor(block, run.opts);
-  const leave = () => { const id = run.blockId; endRun(); nav(`#rehab/${id}`); };
+  const plan = run.single ? {} : planFor(block, run.opts);
+  const leave = () => { const back = run.single ? '#rehab' : run.back; endRun(); nav(back); };
   let card;
-  if (!res.counts) {
+  if (run.single) {
+    card = res.sharp ? h('div', { class: 'decision drop' }, h('h2', {}, 'Sharp pain'), h('p', { class: 'warn-text' }, WARNING_SIGNS)) : null;
+  } else if (!res.counts) {
     card = h('div', { class: 'decision repeat' }, h('h2', {}, "Doesn't count"), h('p', {}, 'No working sets were done, so the block is unchanged. Rest before trying again.'));
   } else {
     const titles = { raise: `Next time: ${forceU(res.next)}`, repeat: `Next time: ${forceU(res.next)} again`, drop: `Next time: ${forceU(res.next)}`, stop: 'Pause the programme' };
@@ -1033,12 +1074,12 @@ function resultView(view) {
       res.action === 'stop' ? h('p', { class: 'warn-text' }, h('b', {}, STOP_MSG)) : null);
   }
   put(view, 
-    h('header', { class: 'screen-head' }, h('p', { class: 'step-kicker' }, `Session ${rec.sessionIndex + 1} · ${blockTitle(block)}`), h('h1', {}, 'Session saved')),
+    h('header', { class: 'screen-head' }, h('p', { class: 'step-kicker' }, run.single ? kicker() : `Session ${rec.sessionIndex + 1} · ${blockTitle(block)}`), h('h1', {}, 'Session saved')),
     card,
     h('div', { class: 'stats' },
       h('div', { class: 'stat' }, h('div', { class: 'stat-label' }, 'Working reps in band'), h('div', { class: 'stat-value' }, `${res.repsHit}/${res.planned}`)),
       rec.otherHand ? h('div', { class: 'stat' }, h('div', { class: 'stat-label' }, `${HANDS[rec.otherHand.hand]} hand at target`), h('div', { class: 'stat-value' }, `${rec.otherHand.hit}/${rec.otherHand.planned}`),
-        h('div', { class: 'stat-sub' }, rec.otherHand.action === 'raise' ? `Next time ${forceU(rec.otherHand.target)}` : rec.otherHand.action === 'drop' ? `Next time ${forceU(rec.otherHand.target)} (dropped)` : `Next time ${forceU(rec.otherHand.target)} again`)) : null),
+        run.single ? null : h('div', { class: 'stat-sub' }, rec.otherHand.action === 'raise' ? `Next time ${forceU(rec.otherHand.target)}` : rec.otherHand.action === 'drop' ? `Next time ${forceU(rec.otherHand.target)} (dropped)` : `Next time ${forceU(rec.otherHand.target)} again`)) : null),
     block.status === 'complete' ? h('p', { class: 'ok-note' }, 'That was the last session of the block. See the summary on the block page.')
       : block.status === 'active' && plan.nextDate ? h('p', { class: 'lede' }, `Next session: ${fmtDate(plan.nextDate)} (${relDay(plan.nextDate)}). ${REST_DAYS}`) : null,
     h('p', { class: 'muted small' }, 'Cool down: ice the finger (p. 181) and repeat the range-of-movement exercises (p. 182).'),
@@ -1091,8 +1132,8 @@ export function mountRehabSession(view, id) {
     put(view, 
       h('header', { class: 'screen-head' },
         h('a', { class: 'back-btn', href: '#history' }, '‹ History'),
-        h('h1', {}, r.meta?.finger || 'Rehab session', status),
-        h('p', { class: 'lede' }, [dateTime(r.createdAt), `session ${(r.sessionIndex ?? 0) + 1}`, r.meta?.name, `${HANDS[r.meta?.hand] || ''} hand`, r.meta?.grip, r.early ? 'early (fewer than 3 rest days)' : null, r.source === 'sim' ? 'Simulated' : null].filter(Boolean).join(' · '))),
+        h('h1', {}, r.single ? 'Single rehab session' : r.meta?.finger || 'Rehab session', status),
+        h('p', { class: 'lede' }, [dateTime(r.createdAt), r.single ? null : `session ${(r.sessionIndex ?? 0) + 1}`, r.meta?.name, `${HANDS[r.meta?.hand] || ''} hand`, r.meta?.grip, r.early ? 'early (fewer than 3 rest days)' : null, r.source === 'sim' ? 'Simulated' : null].filter(Boolean).join(' · '))),
       res ? h('div', { class: `decision ${res.counts ? res.action : 'repeat'}` },
         h('div', { class: 'stat-label' }, `Target ${forceU(r.target)}${r.suggested !== r.target ? ` (suggested ${forceU(r.suggested)})` : ''}`),
         h('h2', {}, res.counts ? `${ACTION[res.action]}: next ${forceU(res.next)}` : "Didn't count"),

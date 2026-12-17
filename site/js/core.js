@@ -1,7 +1,7 @@
 // Force — pure analysis functions. No DOM, no browser APIs: everything here runs in Node tests too.
 // Times are in seconds, forces in kg. Sample arrays are [[t, f], ...] sorted by t.
 
-export const APP_VERSION = '1.5.0';
+export const APP_VERSION = '1.6.0';
 export const KG_TO_N = 9.80665;
 
 // ---------------------------------------------------------------------------------------------
@@ -818,6 +818,7 @@ export const STRENGTH_DEFAULTS = Object.freeze({
   // Inferred (editable in Settings)
   switchRest: 45, // s: the shortest rest between the left and right ladders
   startPct: 75, // load as % of the latest Pull max for that hand (the source: a load you can hold for about 10–12 s)
+  testPct: 100, // ladder load as % of the force held over the last 3 s of the 12 s load test
   tolPct: 5, // a hang is "at target" while force ≥ target − this %
   loadIn: 1, // s at the start of each hang to load up, not checked
   hitPct: 70, // a hang is done when force was at target for ≥ this % of the rest of it
@@ -826,6 +827,7 @@ export const STRENGTH_INFERRED = Object.freeze({
   hangRest: { min: 10, max: 60, step: 5 },
   switchRest: { min: 30, max: 120, step: 15 },
   startPct: { min: 50, max: 90, step: 5 },
+  testPct: { min: 80, max: 100, step: 5 },
   tolPct: { min: 0, max: 10, step: 1 },
   hitPct: { min: 40, max: 90, step: 10 },
 });
@@ -884,12 +886,50 @@ export function strengthPlan({ index = 0, hands = 'LR', grips = [] } = {}, opts 
       }
     }
   });
+  return withRests(items, hands, o);
+}
+
+/** Rest after each item: 3 min with both hands; with left then right, shared so each hand gets about 3 min between its own. */
+function withRests(items, hands, o) {
   items.forEach((it, i) => {
     const next = items[i + 1];
     if (!next) return (it.restAfter = 0);
     it.restAfter = hands === 'B' ? o.ladderRest : Math.max(o.switchRest, Math.round((o.ladderRest - ladderLength(next.protocol)) / 2 / 5) * 5);
   });
   return items;
+}
+
+// ---- Load test (Inferred): one all-out 12 s pull per grip and hand --------------------------------
+// The method wants a load you can hold for about 10–12 s. A short max pull overstates that, so the test asks for
+// 12 s all out and takes the force still being held over the last 3 s: roughly what you could hang for 12 s.
+export const STRENGTH_TEST = Object.freeze({ work: 12, tail: 3 });
+
+/** The load test as plan items (target null = all out), same order and rests as a session. */
+export function strengthTestPlan({ hands = 'LR', grips = [] } = {}, opts = {}) {
+  const o = strengthOptions(opts);
+  const protocol = { reps: 1, work: STRENGTH_TEST.work, rest: 3 };
+  const items = [];
+  grips.forEach((g, gi) => {
+    for (const hand of hands === 'B' ? ['B'] : ['L', 'R']) items.push({ test: true, grip: gi, gripName: g.name, set: 0, sets: 1, hand, reps: 1, target: null, protocol: { ...protocol } });
+  });
+  return withRests(items, hands, o);
+}
+
+/**
+ * One load-test pull. hold = mean force over the last `tail` s of the pull window (trapezoid on real timestamps);
+ * load = testPct % of it, rounded down to 0.5 kg. valid needs ≥ 60 % coverage of that window and a real pull.
+ */
+export function analyzeLoadTest(samples, { protocol = { reps: 1, work: STRENGTH_TEST.work, rest: 3 }, ...opts } = {}) {
+  const o = strengthOptions(opts);
+  const sorted = [...samples].sort((a, b) => a[0] - b[0]);
+  const w = repWindow(0, protocol);
+  const lo = Math.max(w.start, w.end - STRENGTH_TEST.tail);
+  const inWin = samplesIn(sorted, w.start - 0.5, w.end + 0.5);
+  const peak = inWin.length ? Math.max(...inWin.map((x) => x[1])) : 0;
+  const cov = coverage(sorted, lo, w.end);
+  const hold = cov > 0 ? trapz(sorted, lo, w.end) / (w.end - lo) : null;
+  const valid = hold != null && cov >= QUALITY_RULES.minCoverage && hold >= o.minTarget;
+  return { peak, hold, coverage: cov, valid, load: valid ? Math.max(o.minTarget, floorHalf((hold * o.testPct) / 100)) : null, fade: valid && peak > 0 ? 1 - hold / peak : null };
 }
 
 /** Rough length of a session in seconds (ladders, rests and countdowns). */
@@ -1143,6 +1183,11 @@ export function recordsToCSV(records, analyze) {
             pain: set.pain, sharp_pain: set.sharp ? 1 : 0,
           });
         }
+      }
+    } else if (rec.type === 'strength-test') {
+      for (const set of rec.sets || []) {
+        const a = analyzeLoadTest(set.samples || [], { ...(rec.options || {}), protocol: set.protocol });
+        push({ record_id: rec.id, type: 'strength-test', date, name: set.gripName || '', hand: set.hand, index: (set.grip ?? 0) + 1, peak_kg: a.peak, mean_kg: a.hold, coverage_pct: a.coverage * 100, valid: a.valid ? 1 : 0, target_kg: a.load });
       }
     } else if (rec.type === 'strength-session') {
       for (const set of rec.sets || []) {

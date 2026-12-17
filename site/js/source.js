@@ -207,6 +207,11 @@ class ForceSource extends EventTarget {
     const targets = Array.from({ length: protocol.reps }, (_, i) => target * (topSet && i >= protocol.reps - 2 && Math.random() < 0.4 ? 0.85 : 1.04));
     this.model.startSet(t0, protocol, target, { targets });
   }
+  /** Simulator: an all-out load-test pull that fades by about a quarter over 12 s. */
+  simStartTest(t0, protocol) {
+    if (this.mode !== 'sim') return;
+    this.model.startSet(t0, protocol, this.model.p0 * 1.1, { fade: 0.25, accuracy: 0.05 });
+  }
   /** Simulator: a warm-up ramp. The fake climber pulls `efforts` (% of a max ~1.3 × its CF rep-1 force); a small error per pull. */
   simStartWarmup(t0, protocol, efforts) {
     if (this.mode !== 'sim') return;

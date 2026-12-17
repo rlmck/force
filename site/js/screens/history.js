@@ -26,7 +26,7 @@ export function mountHistory(view) {
       if (!Array.isArray(recs)) throw new Error('No records in this file.');
       let n = 0;
       for (const r of recs) {
-        if (!r?.id || !['cf', 'pulls', 'rehab-block', 'rehab-session', 'strength-block', 'strength-session'].includes(r.type)) continue;
+        if (!r?.id || !['cf', 'pulls', 'rehab-block', 'rehab-session', 'strength-block', 'strength-session', 'strength-test'].includes(r.type)) continue;
         await db.put(r);
         n++;
       }
@@ -62,7 +62,7 @@ export function mountHistory(view) {
         items.push(h('h3', { class: 'day' }, day));
         lastDay = day;
       }
-      items.push(r.type === 'cf' ? cfItem(r) : r.type === 'rehab-session' ? rehabItem(r) : r.type === 'strength-session' ? strengthItem(r) : pullsItem(r));
+      items.push(r.type === 'cf' ? cfItem(r) : r.type === 'rehab-session' ? rehabItem(r) : r.type === 'strength-session' || r.type === 'strength-test' ? strengthItem(r) : pullsItem(r));
     }
     list.replaceChildren(...items);
   }
@@ -89,24 +89,27 @@ function rehabItem(r) {
   return h('a', { class: 'h-item', href: `#rehab-session/${r.id}` },
     h('div', { class: 'h-kind rehab' }, 'Rehab'),
     h('div', { class: 'h-main' },
-      h('div', { class: 'h-title' }, r.meta?.name || r.meta?.finger || 'Rehab', statusTag),
-      h('div', { class: 'h-sub' }, [time, `session ${(r.sessionIndex ?? 0) + 1}`, r.week != null ? `week ${r.week + 1}` : null, r.meta?.finger].filter(Boolean).join(', '))),
+      h('div', { class: 'h-title' }, r.single ? 'Single rehab session' : r.meta?.name || r.meta?.finger || 'Rehab', statusTag),
+      h('div', { class: 'h-sub' }, [time, r.single ? null : `session ${(r.sessionIndex ?? 0) + 1}`, r.week != null ? `week ${r.week + 1}` : null, r.meta?.finger].filter(Boolean).join(', '))),
     h('div', { class: 'h-value' }, h('span', {}, force(r.target), h('small', {}, ` ${unit()}`)),
       h('span', { class: 'muted small' }, res?.maxPain != null ? `pain ${res.maxPain}/10` : 'target')));
 }
 
 function strengthItem(r) {
   const time = new Date(r.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const test = r.type === 'strength-test';
   const hit = (r.sets || []).reduce((n, s) => n + (s.repsHit || 0), 0);
+  const loads = test ? (r.result?.loads || []).filter((x) => x.load > 0) : [];
   const planned = (r.plan || []).reduce((n, it) => n + it.reps, 0);
   const statusTag = r.status === 'complete' ? null
     : h('span', { class: 'tag warn' }, { aborted: 'Ended early', running: 'In progress', interrupted: 'Interrupted' }[r.status] || r.status);
   return h('a', { class: 'h-item', href: `#strength-session/${r.id}` },
     h('div', { class: 'h-kind strength' }, 'Str'),
     h('div', { class: 'h-main' },
-      h('div', { class: 'h-title' }, r.level ? 'Strength (old routine)' : '3-6-9 ladders', statusTag),
-      h('div', { class: 'h-sub' }, [time, `session ${(r.sessionIndex ?? 0) + 1}`, (r.grips || []).map((g) => g.name).join(', ')].filter(Boolean).join(', '))),
-    h('div', { class: 'h-value' }, h('span', {}, `${hit}/${planned}`), h('span', { class: 'muted small' }, 'pulls')));
+      h('div', { class: 'h-title' }, test ? 'Load test' : r.level ? 'Strength (old routine)' : r.single ? 'Single ladder session' : '3-6-9 ladders', statusTag),
+      h('div', { class: 'h-sub' }, [time, test || r.single ? null : `session ${(r.sessionIndex ?? 0) + 1}`, r.week != null ? `week ${r.week + 1}` : null, (r.grips || []).map((g) => g.name).join(', ')].filter(Boolean).join(', '))),
+    test ? h('div', { class: 'h-value' }, h('span', {}, loads.length ? force(Math.max(...loads.map((x) => x.load))) : '—', h('small', {}, ` ${unit()}`)), h('span', { class: 'muted small' }, 'top load'))
+      : h('div', { class: 'h-value' }, h('span', {}, `${hit}/${planned}`), h('span', { class: 'muted small' }, 'pulls')));
 }
 
 function pullsItem(r) {
@@ -133,7 +136,7 @@ async function deleteRecord(r) {
 export function mountSession(view, id) {
   db.get(id).then((r) => {
     if (!r) return view.append(h('p', { class: 'empty' }, 'This record no longer exists.'));
-    if (r.type !== 'pulls') return nav(r.type === 'rehab-session' ? `#rehab-session/${id}` : r.type === 'strength-session' ? `#strength-session/${id}` : `#result/${id}`);
+    if (r.type !== 'pulls') return nav(r.type === 'rehab-session' ? `#rehab-session/${id}` : r.type === 'strength-session' || r.type === 'strength-test' ? `#strength-session/${id}` : `#result/${id}`);
     const max = Math.max(...r.pulls.map((p) => p.peak));
     const byName = new Map();
     for (const p of r.pulls) {
@@ -181,7 +184,7 @@ export function mountResult(view, id) {
   db.get(id).then((r) => {
     if (!r) return view.append(h('p', { class: 'empty' }, 'This record no longer exists.'));
     if (r.type === 'rehab-session') return (nav(`#rehab-session/${id}`));
-    if (r.type === 'strength-session') return (nav(`#strength-session/${id}`));
+    if (r.type === 'strength-session' || r.type === 'strength-test') return (nav(`#strength-session/${id}`));
     if (r.type !== 'cf') return (nav(`#session/${id}`));
     const body = h('div');
     view.append(body);

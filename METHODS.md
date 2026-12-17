@@ -106,6 +106,23 @@ Week = session pair: sessions 1–2 are week 1, and so on. A missed day re-plans
 
 Each pull also goes through `analyzeRep` for peak, mean, coverage and gaps. A ladder is a protocol with per-pull lengths (`works: [3, 6, 9]`); `repWindow`, `phaseAt` and `totalDuration` handle both kinds.
 
+### Load test (Inferred)
+
+The article's load is one you could hold for about 10–12 s when fresh. A short max pull overstates that, so Max strength has its own test (`strengthTestPlan`, `analyzeLoadTest`):
+
+| Rule | Value | Source |
+|---|---|---|
+| Test pull | One all-out **12 s** pull per grip and hand (`STRENGTH_TEST.work`), same order and rests as a session | **Inferred**, from the article's 10–12 s |
+| Hold | Mean force over the **last 3 s** of the pull window (`STRENGTH_TEST.tail`), trapezoid on real timestamps | **Inferred**: what you could still hold at 9–12 s |
+| Load | **100 %** of the hold (`testPct`, 80–100 %), rounded down to 0.5 kg | **Inferred** |
+| Valid | ≥ 60 % coverage of the last 3 s and a hold of at least 1 kg | Data quality rules |
+
+Test results are saved as `strength-test` records. The new block and single session forms offer the latest test load per grip and hand from the last 60 days, before falling back to `startPct` of the Pull max.
+
+### Single session
+
+A single session runs one session's ladders (choose 3, 4 or 5 ladders, or 3 with the 12 s pull) at loads you set, outside any block. It is saved to History with `single: true` and changes no block.
+
 The app does not change the load during the block. Each session logs pulls done per grip and hand. The load can be changed on the block page before a session; the change is kept for the rest of the block. A session counts if at least one pull was done.
 
 ## Rehab
@@ -140,6 +157,10 @@ This is not medical advice or a diagnosis. The app shows the book's safety notes
 6. **Cool-down** (shown on the result screen, not ticked): ice the finger (p. 181) and repeat the range-of-movement exercises (p. 182).
 
 The rest timer between sets can only be skipped by holding a button. The signal check, re-zero before each set, wake lock and "don't leave while running" guard are the same as the CF test.
+
+### Single session
+
+A single rehab session runs the same warm-up set and working sets at a target you set, outside any block (`single: true`). Pain stops and per-rep checks apply as usual, but nothing is logged to a block and the progression (`nextTarget`) is not run. The optional uninjured-hand set works the same, but its next target is not saved.
 
 ### Live guidance and per-rep metrics
 

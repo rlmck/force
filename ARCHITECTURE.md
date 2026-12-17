@@ -38,8 +38,8 @@ Hash routes, `#name/arg`. `route()` in `app.js` maps `name` to a `mount(view, ar
 | `#warmup` | Finger warm-up: setup, run and result (module state, nothing saved) |
 | `#pull` (default) | Pull max test. The bottom bar has four tabs: Pull, Train, History, Settings |
 | `#cf` | CF test setup, run and result |
-| `#strength`, `#strength/new`, `#strength/<blockId>`, `#strength/run` | Max strength home, new block form, block page, session runner |
-| `#rehab`, `#rehab/new`, `#rehab/<blockId>`, `#rehab/run` | Rehab home, new block form, block page, session runner |
+| `#strength`, `#strength/new`, `#strength/test`, `#strength/single`, `#strength/<blockId>`, `#strength/run` | Max strength home, new block form, load test setup, single session form, block page, runner (block, single or test: `run.mode`) |
+| `#rehab`, `#rehab/new`, `#rehab/single`, `#rehab/<blockId>`, `#rehab/run` | Rehab home, new block form, single session form, block page, session runner |
 | `#history`, `#result/<id>`, `#session/<id>`, `#rehab-session/<id>`, `#strength-session/<id>` | History list and detail views |
 | `#settings`, `#debug`, `#setup` | Settings, packet debug view, browser check |
 
@@ -74,11 +74,13 @@ Database `force` v1, one object store `records` (keyPath `id`, index `createdAt`
 | `rehab-block` | `rehab-` | `status` (`active / stopped / complete`), `meta {name, hand, finger, grip, restWeeks, baseline, healthyMax, startDate}`, `start`, `nextTarget`, `drops`, `log: [{ sessionId, index, date, target, repsHit, planned, maxPain, sharp, action, next, reason }]`, `otherTarget` (uninjured hand's next target, once a session has used it), `lastDecision`, `previousBlockId`, `events` |
 | `strength-block` | `strength-` | `status` (`active / complete`), `meta {protocol: '3-6-9', hands ('LR' or 'B'), sessions, startDate, grips: [{ name, targets {L,R} or {B} (load), start }]}`, `log: [{ sessionId, index, date, week, ladders, grips: [{ grip, hand, target, repsHit, planned, started }] }]`, `previousBlockId`, `events`. 1.4.0 blocks have `meta.level` and are shown as the old routine |
 | `strength-session` | `strengths-` | `blockId`, `sessionIndex`, `date`, `status` (`running → complete / aborted / interrupted`), `protocol`, `week`, `hands`, `grips` (loads used), `suggested`, `plan` (from `strengthPlan`), `options`, `sets: [{ grip, gripName, set (ladder), hand, target, protocol {reps, works, work, rest}, samples, repsCompleted, status, repsHit, allHit, events }]`, `result {counts, summary}` |
+| `strength-test` | `strengtht-` | `date`, `status`, `protocol: 'load-test'`, `hands`, `grips`, `plan` (from `strengthTestPlan`), `options`, `sets: [{ test, grip, gripName, hand, protocol {reps 1, work 12, rest}, samples, peak, hold, load }]`, `result {counts, loads: [{ grip, gripName, hand, peak, hold, load }]}`. Shown at `#strength-session/<id>` |
 | `rehab-session` | `rehabs-` | `blockId`, `sessionIndex`, `date`, `status` (`running → complete / aborted / stopped / interrupted`), `target`, `suggested`, `options` (rehab options used), `strengthOptions` (for the other-hand sets), `otherHand` (`{ hand, used, target (next), action, hit, planned, sets }` when other-hand sets were done), `check`, `warmup`, `cooldown` (null since 1.2.0; older records hold the old checklist answers), `sets: [{ kind ('warmup' / 'work' / 'other' = uninjured hand, analysed with `analyzeStrengthSet`), hand (other only), target, protocol, samples, repsCompleted, status, pain (null since 1.4.0-2; older sessions only), sharp, allHit, allHitAuto, repsHit, repsHitAuto, overshootReps, events }]`, `result` |
 
 Things to keep in mind:
 
 - The block's `log` is the source of truth for progression and the schedule. Session records hold the raw data. Deleting a session leaves its log line.
+- Strength and rehab sessions with `single: true` were run outside a block: `blockId` and `sessionIndex` are null and no block changes.
 - Only sessions that "count" get a log line (see METHODS.md → Rehab). Others are saved and listed on the block page.
 - Records saved with `status: 'running'` are turned into `interrupted` on the next load (`recoverInterrupted` in `cf.js`, `recoverRehab` in `rehab.js`).
 - JSON import `put`s records by `id`, so importing overwrites a record with the same id.
