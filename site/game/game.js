@@ -3,6 +3,7 @@ import { source, detectSupport, now } from '../js/source.js';
 import { h } from '../js/ui.js';
 import { CRAGS, HOLD_TYPES, findRoute, routeGrade, routeSeconds, newRun, step, result, calibrateMax, unlocked, record, WARMUP, pilot, phaseAt, duration, thisWeeksRoute, weekEndsIn, TUNING } from './rules.js';
 import { Scene, layout } from './draw.js';
+import { themeFor, THEMES } from './scenery.js';
 import * as sfx from './sfx.js';
 
 // ---- saved state ---------------------------------------------------------------------------------
@@ -74,11 +75,22 @@ function go(name, data = {}) {
   render();
 }
 
+let lastRendered = null;
 function render() {
   const busy = screen.name === 'climb' || screen.name === 'maxtest';
-  canvas.hidden = screen.name !== 'climb';
+  // the last frame of the climb stays behind the result, blurred and dimmed
+  canvas.hidden = screen.name !== 'climb' && screen.name !== 'result';
+  canvas.classList.toggle('behind', screen.name === 'result');
   document.body.classList.toggle('busy', busy);
   app.replaceChildren(...[views[screen.name]?.()].flat().filter(Boolean));
+  // animate only when the screen changes, not on the home screen's signal refresh
+  if (lastRendered !== screen.name) {
+    lastRendered = screen.name;
+    app.classList.remove('enter');
+    void app.offsetWidth; // restart the entry animation
+    app.classList.add('enter');
+    countUp();
+  } else app.classList.remove('enter');
 }
 
 const stars = (n, total = 3, cls = '') => h('span', { class: `stars ${cls}`, 'aria-label': `${n} of ${total} stars` }, ...Array.from({ length: total }, (_, i) => h('span', { class: i < n ? 'on' : '' }, '★')));
@@ -222,8 +234,8 @@ const views = {
       h('h1', { class: 'huge' }, res.fell ? 'Fell off' : 'Topped out'),
       stars(res.stars, 3, 'big reveal'),
       h('div', { class: 'stats' },
-        h('div', {}, h('p', { class: 'label' }, 'Accuracy'), h('p', { class: 'big' }, `${Math.round(res.accuracy * 100)}%`)),
-        h('div', {}, h('p', { class: 'label' }, 'Score'), h('p', { class: 'big' }, String(res.score))),
+        h('div', {}, h('p', { class: 'label' }, 'Accuracy'), h('p', { class: 'big', 'data-count': Math.round(res.accuracy * 100), 'data-suffix': '%' }, '0%')),
+        h('div', {}, h('p', { class: 'label' }, 'Score'), h('p', { class: 'big', 'data-count': res.score }, '0')),
         h('div', {}, h('p', { class: 'label' }, 'Holds'), h('p', { class: 'big' }, `${res.reached}/${route.holds.length}`))),
       h('div', { class: 'holdbars' }, ...route.holds.map((x, i) => {
         const a = i < res.reached ? res.holds[i] : null;
@@ -242,6 +254,22 @@ const views = {
         h('button', { class: 'btn ghost', onclick: () => go('home') }, 'Routes')));
   },
 };
+
+/** Numbers marked data-count tick up from zero, easing out, with a soft tick sound. */
+function countUp() {
+  const els = [...app.querySelectorAll('[data-count]')];
+  if (!els.length) return;
+  const t0 = performance.now(), dur = 1100;
+  let lastTick = 0;
+  const frame = (t) => {
+    const k = Math.min(1, (t - t0) / dur);
+    const e = 1 - Math.pow(1 - k, 3);
+    for (const el of els) el.textContent = `${Math.round(Number(el.dataset.count) * e)}${el.dataset.suffix || ''}`;
+    if (t - lastTick > 70 && k < 1) { lastTick = t; sfx.play('ui'); }
+    if (k < 1) requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+}
 
 function enterMax() {
   screen.entering = !screen.entering;
@@ -274,12 +302,15 @@ function startClimb(id) {
   keepAwake(true);
   // "hands off" for 1.5 s so the scale zeroes on nothing, then the route clock starts on the start jug
   const run = newRun(route);
+  const th = themeFor(route);
+  sfx.startAmbience(Object.keys(THEMES).find((k) => THEMES[k] === th));
   climb = { route, run, scene: new Scene(route, run), handsOffUntil: now() + 1.5, zeroed: false, samples: [], lastT: null, f: 0, lastTick: null };
   go('climb');
 }
 
 function quitClimb() {
   if (!climb) return;
+  sfx.stopAmbience();
   climb = null;
   keepAwake(false);
   go('home');
@@ -294,6 +325,7 @@ function finishClimb() {
   if (input.mode === 'scale') save.set({ progress: record(s.progress, res), runs });
   else save.set({ runs });
   setTimeout(() => {
+    sfx.stopAmbience();
     keepAwake(false);
     screen = { name: 'result', res, route };
     climb = null;
@@ -341,6 +373,9 @@ function climbFrame(t, dt) {
   // slow motion for the top-out
   const slow = climb.slowUntil && t < climb.slowUntil ? 0.35 : 1;
   scene.update(paused ? 0 : dt * slow, run, climb.f, L);
+  for (const e of scene.flowEvents.splice(0)) sfx.play(e.type === 'flow' ? 'flow' : 'slip', e.level);
+  const cur = phaseAt(run.tl, run.t);
+  sfx.ambienceTick({ pump: run.pump, inBand: run.inBand, hidden: cur.hidden, holding: cur.kind === 'hold' && !paused });
   scene.render(g, L, run, climb.f, { paused, practice: input.mode === 'practice' });
 }
 
