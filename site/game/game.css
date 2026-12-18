@@ -131,3 +131,39 @@ h1, h2, p { margin: 0; }
 
 #app { position: relative; z-index: 1; }
 #stage.behind { filter: blur(8px) brightness(0.32) saturate(1.2); transform: scale(1.04); transition: filter 0.8s, transform 0.8s; }
+
+/* ---- the Portland map home screen ---- */
+body.map #app { position: fixed; inset: 0; max-width: none; margin: 0; padding: calc(14px + env(safe-area-inset-top)) 14px calc(14px + env(safe-area-inset-bottom)); justify-content: space-between; pointer-events: none; gap: 10px; }
+body.map #app > * { pointer-events: auto; }
+body.map { overflow: hidden; }
+.maptop { display: flex; align-items: flex-start; justify-content: space-between; text-shadow: 0 2px 12px rgba(0,0,0,0.6); }
+.maptop h1 { font: 700 40px/1 var(--display, 'Barlow Condensed', sans-serif); margin: 2px 0 0; letter-spacing: 0.5px; }
+.maptop .kicker { margin: 0; }
+.dock, .sheet { background: rgba(16,17,19,0.78); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); border: 1px solid rgba(255,255,255,0.08); border-radius: 18px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.sheet { max-height: 64dvh; overflow-y: auto; overscroll-behavior: contain; }
+.sheet-head { display: flex; justify-content: space-between; align-items: center; }
+.sheet .blurb { margin: 0; color: var(--chalk); }
+.sheet .routes { margin: 0; }
+.hint { margin: 0; text-align: center; font: 600 18px 'Barlow Condensed', sans-serif; letter-spacing: 1px; text-transform: uppercase; color: var(--amber, #ffb21e); }
+.craglist { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.weekpill { display: flex; align-items: center; gap: 10px; background: rgba(255,178,30,0.12); border: 1px solid rgba(255,178,30,0.45); color: inherit; border-radius: 12px; padding: 10px 12px; font: inherit; text-align: left; cursor: pointer; }
+.weekpill b { flex: 1; font: 700 18px 'Barlow Condensed', sans-serif; }
+.weekpill .kicker { margin: 0; }
+.weekpill:disabled { opacity: 0.5; }
+.maxrow { display: flex; align-items: center; gap: 8px; }
+.maxrow > span:first-child { flex: 1; }
+.credits { margin: 0; font-size: 11px; color: rgba(244,239,230,0.5); }
+.credits a { color: inherit; }
+.grade-tag { display: inline-block; min-width: 2.4em; margin-right: 8px; padding: 1px 6px; border-radius: 6px; background: rgba(255,178,30,0.16); color: #ffb21e; font: 700 15px 'Barlow Condensed', sans-serif; text-align: center; }
+.ukc { margin-left: 6px; color: #ffb21e; font-size: 12px; letter-spacing: 1px; }
+#pins { position: fixed; inset: 0; pointer-events: none; z-index: 1; overflow: hidden; }
+#pins[hidden] { display: none; }
+.pin { position: absolute; left: 0; top: 0; pointer-events: auto; display: flex; flex-direction: column; align-items: center; padding: 6px 12px 7px; border-radius: 12px; border: 1px solid rgba(255,178,30,0.65); background: rgba(16,17,19,0.74); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); color: #f4efe6; font: 600 13px 'Barlow Condensed', sans-serif; cursor: pointer; white-space: nowrap; transform-origin: 50% 100%; }
+.pin b { font-size: 17px; font-weight: 700; letter-spacing: 0.3px; }
+.pin span { color: #ffb21e; font-size: 12px; }
+.pin::after { content: ''; position: absolute; bottom: -7px; left: 50%; margin-left: -6px; border: 6px solid transparent; border-top-color: rgba(255,178,30,0.65); border-bottom: 0; }
+.pin.active { border-color: #ffb21e; background: rgba(40,30,10,0.85); }
+.pin[hidden] { display: none; }
+.sheet { max-height: 52dvh; }
+.sheet .route { padding: 10px 12px; }
+.sheet .route .name { font-size: 19px; }

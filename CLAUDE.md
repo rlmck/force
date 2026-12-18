@@ -11,7 +11,7 @@ Read these before changing the matching area:
 | [PROTOCOL.md](PROTOCOL.md) | How the scale's BLE adverts are decoded |
 | [BACKLOG.md](BACKLOG.md) | Known bugs, open questions and things to check on the real scale |
 | [CHANGELOG.md](CHANGELOG.md) | What changed in each release |
-| [site/game/rules.js](site/game/rules.js) | Force Routes, the climbing game at `/game/`. Its rules are pure and tested in `test/game.test.mjs`; it reuses `source.js` for the scale. The 3D climb is `world3d.js` (three.js); `draw.js` is the 2D fallback |
+| [site/game/rules.js](site/game/rules.js) | Force Routes, the climbing game at `/game/`. Its rules are pure and tested in `test/game.test.mjs`; it reuses `source.js` for the scale. The 3D climb is `world3d.js` (three.js); `draw.js` is the 2D fallback. The home screen is Portland in 3D (`portland3d.js`, crag data in `crags.js`, terrain from `tools/portland/build.py`) |
 
 ## Commands
 

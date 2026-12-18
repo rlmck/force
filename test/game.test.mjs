@@ -224,3 +224,25 @@ test('progress: next route unlocks on a star; best result kept; falls never lowe
   p = record(p, { route: 'q6', stars: 1, accuracy: 0.6, score: 100, fell: false });
   assert.deepEqual([...unlocked(p, CRAGS[1])], ['g1']);
 });
+
+test('portland: real crags, climbs made from grade, about a minute, harder grades pull harder, no blind or match', async () => {
+  const { PORTLAND, climbFromGrade, gradeLevel, cragOf } = await import('../site/game/rules.js');
+  assert.ok(PORTLAND.length >= 6);
+  for (const c of PORTLAND) {
+    assert.ok(c.lat > 50.5 && c.lat < 50.59 && c.lon > -2.48 && c.lon < -2.4, c.id);
+    for (const r of c.routes) {
+      const s = routeSeconds(r);
+      assert.ok(s >= 52 && s <= 68, `${r.id}: ${s} s`);
+      assert.ok(r.holds.every((h) => !['blind', 'match'].includes(h.type)), r.id);
+      assert.equal(cragOf(r.id).id, c.id);
+      const { res } = play(r, lagged(0.12));
+      assert.equal(res.fell, false, `${r.id} pilot fell`);
+    }
+  }
+  const mean = (r) => r.holds.reduce((a, h) => a + h.from, 0) / r.holds.length;
+  assert.ok(mean({ holds: climbFromGrade('x', '7b', 'wall') }) > mean({ holds: climbFromGrade('x', '4c', 'wall') }) + 0.15);
+  assert.ok(climbFromGrade('y', '7a', 'wall').some((h) => h.type === 'dyno'));
+  assert.ok(!climbFromGrade('y', '4c', 'wall').some((h) => h.type === 'dyno'));
+  assert.equal(gradeLevel('3'), 0);
+  assert.deepEqual(climbFromGrade('same', '6a', 'slab'), climbFromGrade('same', '6a', 'slab'));
+});

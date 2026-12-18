@@ -1,10 +1,11 @@
 // Force Routes: screens, input and the frame loop. Rules live in rules.js, drawing in draw.js.
 import { source, detectSupport, now } from '../js/source.js';
 import { h } from '../js/ui.js';
-import { CRAGS, HOLD_TYPES, findRoute, routeGrade, routeSeconds, newRun, step, result, calibrateMax, unlocked, record, WARMUP, pilot, phaseAt, duration, thisWeeksRoute, weekEndsIn, TUNING } from './rules.js';
+import { CRAGS, PORTLAND, cragOf, HOLD_TYPES, findRoute, routeGrade, routeSeconds, newRun, step, result, calibrateMax, unlocked, record, WARMUP, pilot, phaseAt, duration, thisWeeksRoute, weekEndsIn, TUNING } from './rules.js';
 import { Scene, layout } from './draw.js';
 import { World, webglOK, worldCanvas } from './world3d.js';
 import { themeFor, THEMES } from './scenery.js';
+import { PortlandView } from './portland3d.js';
 import * as sfx from './sfx.js';
 
 // ---- saved state ---------------------------------------------------------------------------------
@@ -84,7 +85,10 @@ function render() {
   canvas.hidden = screen.name !== 'climb' && screen.name !== 'result';
   canvas.classList.toggle('behind', screen.name === 'result');
   const wc = worldCanvas();
-  if (wc) { wc.hidden = !(climb?.scene instanceof World || lastScene instanceof World) || canvas.hidden; wc.classList.toggle('behind', screen.name === 'result'); }
+  const onMap = screen.name === 'home' && portland?.ready;
+  if (wc) { wc.hidden = !onMap && (!(climb?.scene instanceof World || lastScene instanceof World) || canvas.hidden); wc.classList.toggle('behind', screen.name === 'result'); }
+  if (portland) { if (screen.name === 'home') portland.show(); else portland.hide(); }
+  document.body.classList.toggle('map', screen.name === 'home' && !!portland);
   document.body.classList.toggle('busy', busy);
   app.replaceChildren(...[views[screen.name]?.()].flat().filter(Boolean));
   // animate only when the screen changes, not on the home screen's signal refresh
@@ -100,22 +104,6 @@ function render() {
 const stars = (n, total = 3, cls = '') => h('span', { class: `stars ${cls}`, 'aria-label': `${n} of ${total} stars` }, ...Array.from({ length: total }, (_, i) => h('span', { class: i < n ? 'on' : '' }, '★')));
 const dots = (n) => h('span', { class: 'grade', 'aria-label': `Grade ${n} of 5` }, ...Array.from({ length: 5 }, (_, i) => h('i', { class: i < n ? 'on' : '' })));
 const typeChips = (types) => h('span', { class: 'types' }, ...types.filter((t) => t !== 'edge').map((t) => h('i', { class: `t-${t}`, title: HOLD_TYPES[t].blurb }, HOLD_TYPES[t].label)));
-
-function weeklyCard(s, canClimb) {
-  const r = thisWeeksRoute();
-  const best = s.progress[r.id];
-  const days = Math.ceil(weekEndsIn(new Date()) / 86400000);
-  const types = [...new Set(r.holds.map((x) => x.type || 'edge'))];
-  return h('section', { class: 'weekly' },
-    h('div', { class: 'weekly-top' },
-      h('p', { class: 'kicker' }, `Week ${r.weekly.week} route`),
-      h('span', { class: 'muted small' }, days <= 1 ? 'New route tomorrow' : `New route in ${days} days`)),
-    h('h2', {}, r.name),
-    h('p', { class: 'meta' }, dots(routeGrade(r)), ` ${r.holds.length} holds · ${routeSeconds(r)} s `, typeChips(types)),
-    h('div', { class: 'row' },
-      h('button', { class: 'btn', disabled: !canClimb, onclick: () => startClimb(r.id) }, best ? 'Climb again' : 'Climb it'),
-      best ? h('span', { class: 'best' }, stars(best.stars), ` Best ${best.score} · ${Math.round(best.accuracy * 100)}%`) : h('span', { class: 'muted small' }, 'Same route for everyone this week.')));
-}
 
 const kg = (x) => (x == null ? '—' : `${x.toFixed(1)} kg`);
 
@@ -135,56 +123,79 @@ function inputBar() {
       disabled: !support.ok && !scaleOn,
     }, h('i', { class: `dot ${sig || ''}` }), scaleOn ? (sig === 'live' ? 'Scale live' : 'Scale: waiting') : 'Connect scale'),
     h('button', { class: `chip ${m === 'practice' ? 'on' : ''}`, onclick: () => { sfx.unlock(); input.mode = m === 'practice' ? 'none' : 'practice'; render(); } }, 'Practice by touch'),
-    h('button', { class: 'chip icon', 'aria-label': save.get().muted ? 'Sound off' : 'Sound on', onclick: () => { save.set({ muted: !save.get().muted }); sfx.setMuted(save.get().muted); render(); } }, save.get().muted ? '🔇' : '🔊'),
   );
+}
+
+let portland = null;
+function ensurePortland() {
+  if (portland || portland === false) return;
+  if (!webglOK() || params.get('2d') === '1') { portland = false; return; }
+  portland = new PortlandView(PORTLAND.map((c) => ({ ...c })));
+  portland.onPick = (id) => { sfx.unlock(); screen.crag = id; sfx.play('ui'); render(); };
+  portland.load().then(render).catch((e) => { console.warn('Portland 3D', e); portland.hide(); portland = false; render(); });
+}
+
+function weeklyPill(s, canClimb) {
+  const r = thisWeeksRoute();
+  const best = s.progress[r.id];
+  return h('button', { class: 'weekpill', disabled: !canClimb, onclick: () => startClimb(r.id) },
+    h('span', { class: 'kicker' }, `Week ${r.weekly.week}`), h('b', {}, r.name), best ? stars(best.stars) : h('span', { class: 'muted small' }, 'Same for everyone'));
+}
+
+const ukc = (n) => (n ? '★'.repeat(n) : '');
+function cragSheet(crag, s, canClimb, ready, needMax) {
+  return h('section', { class: 'sheet' },
+    h('div', { class: 'sheet-head' },
+      h('button', { class: 'chip', onclick: () => { screen.crag = null; sfx.play('ui'); render(); } }, '← All crags'),
+      h('span', { class: 'muted small' }, `★ ${crag.routes.reduce((a, r) => a + (s.progress[r.id]?.stars || 0), 0)} / ${crag.routes.length * 3}`)),
+    h('p', { class: 'blurb' }, crag.blurb),
+    h('ol', { class: 'routes' }, ...crag.routes.map((r) => {
+      const p = s.progress[r.id];
+      const types = [...new Set(r.holds.map((x) => x.type || 'edge'))];
+      return h('li', {}, h('button', { class: 'route', disabled: !canClimb, onclick: () => startClimb(r.id) },
+        h('span', { class: 'name' }, h('span', { class: 'grade-tag' }, r.grade), r.name, h('span', { class: 'ukc' }, ukc(r.ukcStars))),
+        h('span', { class: 'meta' }, `${routeSeconds(r)} s`, typeChips(types)),
+        h('span', { class: 'best' }, stars(p?.stars || 0), p?.accuracy ? ` ${Math.round(p.accuracy * 100)}%` : '')));
+    })),
+    !ready ? h('p', { class: 'note' }, 'Connect the scale or turn on practice to climb.') : needMax ? h('p', { class: 'note' }, 'Test or enter your max first.') : null,
+    h('p', { class: 'muted small' }, crag.access),
+    h('p', { class: 'credits' }, 'Names, grades and stars from the UKC logbook. Each climb here is a one-minute game version made from its grade, not the real moves.'),
+    ready ? null : inputBar());
 }
 
 const views = {
   home() {
+    ensurePortland();
     const s = save.get();
-    const max = s.max;
-    const needMax = input.mode === 'scale' && !max;
+    const needMax = input.mode === 'scale' && !s.max;
     const ready = input.mode !== 'none';
+    const canClimb = ready && !needMax;
+    const crag = screen.crag ? PORTLAND.find((c) => c.id === screen.crag) : null;
+    if (portland) {
+      portland.select(crag?.id || null);
+      for (const c of PORTLAND) {
+        const got = c.routes.reduce((a, r) => a + (s.progress[r.id]?.stars || 0), 0);
+        portland.setPinInfo(c.id, `${c.routes[0].grade}–${c.routes.at(-1).grade} · ★ ${got}/${c.routes.length * 3}`);
+      }
+    }
+    const top = h('header', { class: 'maptop' },
+      h('div', {}, h('p', { class: 'kicker' }, 'Force Routes'), h('h1', {}, crag ? crag.name : 'Portland')),
+      h('button', { class: 'chip icon', 'aria-label': s.muted ? 'Sound off' : 'Sound on', onclick: () => { save.set({ muted: !s.muted }); sfx.setMuted(save.get().muted); render(); } }, s.muted ? '🔇' : '🔊'));
+    if (crag) return [top, cragSheet(crag, s, canClimb, ready, needMax)];
     return [
-      h('header', { class: 'hero' },
-        h('p', { class: 'kicker' }, 'Force'),
-        h('h1', {}, 'Routes'),
-        h('p', { class: 'lede' }, 'Climb by holding your force in the band. Every hold is a % of your max.')),
-      inputBar(),
-      !support.ok && input.mode !== 'scale' ? h('p', { class: 'note' }, support.iOS ? 'iPhone browsers cannot read Bluetooth scales. You can still practise by touch.' : 'To use the scale, open this in Chrome on Android with chrome://flags/#enable-experimental-web-platform-features turned on.') : null,
-      h('section', { class: 'card max' },
-        h('div', {},
-          h('p', { class: 'label' }, 'Your max'),
-          h('p', { class: 'big' }, input.mode === 'practice' || input.mode === 'demo' ? `${input.practiceMax} kg (practice)` : kg(max?.kg)),
-          max && input.mode === 'scale' ? h('p', { class: 'muted small' }, `${max.source === 'test' ? 'Tested' : 'Entered'} ${new Date(max.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`) : null),
-        h('div', { class: 'row' },
-          h('button', { class: 'btn', disabled: input.mode !== 'scale', onclick: () => go('warmup', { i: 0, t0: null }) }, 'Test max'),
-          h('button', { class: 'btn ghost', onclick: enterMax }, 'Enter')),
-        screen.entering ? maxForm() : null),
-      weeklyCard(s, ready && !needMax),
-      ...CRAGS.map((crag) => {
-        const open = ALL_OPEN ? new Set(crag.routes.map((r) => r.id)) : unlocked(s.progress, crag);
-        const got = crag.routes.reduce((a, r) => a + (s.progress[r.id]?.stars || 0), 0);
-        return h('section', { class: 'crag' },
-          h('div', { class: 'crag-head' }, h('h2', {}, crag.name), h('span', { class: 'muted' }, `★ ${got} / ${crag.routes.length * 3}`)),
-          h('p', { class: 'muted' }, crag.blurb),
-          h('ol', { class: 'routes' }, ...crag.routes.map((r, i) => {
-            const p = s.progress[r.id];
-            const locked = !open.has(r.id);
-            const types = [...new Set(r.holds.map((x) => x.type || 'edge'))];
-            return h('li', {},
-              h('button', {
-                class: `route ${locked ? 'locked' : ''}`,
-                disabled: locked || !ready || needMax,
-                onclick: () => startClimb(r.id),
-              },
-              h('span', { class: 'name' }, r.name),
-              h('span', { class: 'meta' }, dots(routeGrade(r)), `${r.holds.length} holds · ${routeSeconds(r)} s`, typeChips(types)),
-              locked ? h('span', { class: 'lock' }, i === 0 ? '🔒 Star the last crag' : '🔒 Star the last route') : h('span', { class: 'best' }, stars(p?.stars || 0), p?.accuracy ? ` ${Math.round(p.accuracy * 100)}%` : '')));
-          })));
-      }),
-      !ready ? h('p', { class: 'note' }, 'Connect the scale or turn on practice to climb.') : needMax ? h('p', { class: 'note' }, 'Test or enter your max first. Every target is a % of it.') : null,
-      h('p', { class: 'foot muted small' }, h('a', { href: '../' }, '← Force'), ' · Not medical advice. Warm up before hard pulls and stop if anything hurts.'),
+      top,
+      h('section', { class: 'dock' },
+        !portland ? h('div', { class: 'craglist' }, ...PORTLAND.map((c) => h('button', { class: 'btn ghost', onclick: () => { screen.crag = c.id; render(); } }, c.name))) : h('p', { class: 'hint' }, 'Tap a crag'),
+        weeklyPill(s, canClimb),
+        inputBar(),
+        h('div', { class: 'maxrow' },
+          h('span', {}, h('span', { class: 'label' }, 'Max '), h('b', {}, input.mode === 'practice' || input.mode === 'demo' ? `${input.practiceMax} kg (practice)` : kg(s.max?.kg))),
+          h('button', { class: 'chip', disabled: input.mode !== 'scale', onclick: () => go('warmup', { i: 0, t0: null }) }, 'Test max'),
+          h('button', { class: 'chip', onclick: enterMax }, 'Enter')),
+        screen.entering ? maxForm() : null,
+        !support.ok && input.mode === 'none' ? h('p', { class: 'note' }, support.iOS ? 'iPhone browsers cannot read Bluetooth scales. You can still practise by touch.' : 'To use the scale, open this in Chrome on Android with chrome://flags/#enable-experimental-web-platform-features turned on.') : null,
+        !ready ? h('p', { class: 'note' }, 'Connect the scale or turn on practice to climb.') : needMax ? h('p', { class: 'note' }, 'Test or enter your max first. Every target is a % of it.') : null,
+        h('p', { class: 'credits' }, h('a', { href: '../' }, '← Force'), ' · Not medical advice. Terrain © Environment Agency (OGL) · Imagery: Copernicus Sentinel-2 (2024) · Routes: UKC logbook')),
     ];
   },
 
@@ -227,11 +238,11 @@ const views = {
   result() {
     const { res, route } = screen;
     const s = save.get();
-    const crag = CRAGS.find((c) => c.routes.some((r) => r.id === route.id));
+    const crag = cragOf(route.id);
     const idx = crag ? crag.routes.findIndex((r) => r.id === route.id) : -1;
-    const next = crag ? crag.routes[idx + 1] || CRAGS[CRAGS.indexOf(crag) + 1]?.routes[0] : null;
-    const nextCrag = next && CRAGS.find((c) => c.routes.includes(next));
-    const nextOpen = next && (ALL_OPEN || unlocked(s.progress, nextCrag).has(next.id));
+    const next = crag ? crag.routes[idx + 1] : null;
+    const portlandCrag = PORTLAND.includes(crag);
+    const nextOpen = next && (ALL_OPEN || portlandCrag || unlocked(s.progress, crag).has(next.id));
     const best = s.progress[route.id];
     return h('section', { class: 'result' },
       h('p', { class: 'kicker' }, route.weekly ? `Week ${route.weekly.week} · ${route.name}` : route.name),
@@ -255,7 +266,7 @@ const views = {
       h('div', { class: 'row center' },
         h('button', { class: 'btn', onclick: () => startClimb(route.id) }, 'Climb again'),
         nextOpen ? h('button', { class: 'btn ghost', onclick: () => startClimb(next.id) }, `Next: ${next.name}`) : null,
-        h('button', { class: 'btn ghost', onclick: () => go('home') }, 'Routes')));
+        h('button', { class: 'btn ghost', onclick: () => go('home', { crag: portlandCrag ? crag.id : null }) }, portlandCrag ? crag.name : 'Routes')));
   },
 };
 
@@ -319,9 +330,10 @@ function startClimb(id) {
 function quitClimb() {
   if (!climb) return;
   sfx.stopAmbience();
+  const back = PORTLAND.find((c) => c.routes.some((r) => r.id === climb.route.id))?.id || null;
   climb = null;
   keepAwake(false);
-  go('home');
+  go('home', { crag: back });
 }
 
 function finishClimb() {
@@ -455,7 +467,8 @@ function frame() {
   if (screen.name === 'climb' && climb) {
     fit();
     climbFrame(t, dt);
-  } else if (screen.name === 'warmup') warmupFrame(t);
+  } else if (screen.name === 'home' && portland?.ready) portland.frame(dt, window.innerWidth, window.innerHeight);
+  else if (screen.name === 'warmup') warmupFrame(t);
   else if (screen.name === 'maxtest') maxFrame(t);
   requestAnimationFrame(frame);
 }
