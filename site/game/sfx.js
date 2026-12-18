@@ -63,7 +63,7 @@ const SOUNDS = {
   clip: (at) => { tone(at, { freq: 2400, dur: 0.03, type: 'square', gain: 0.06 }); tone(at + 0.05, { freq: 3100, dur: 0.04, type: 'square', gain: 0.07 }); },
   ui: (at) => tone(at, { freq: 1200, dur: 0.04, gain: 0.08 }),
   // a hand slapping onto a hold: a low thud and a dry tick of chalk
-  latch: (at) => { tone(at, { freq: 140, to: 60, dur: 0.12, type: 'sine', gain: 0.32, attack: 0.002 }); tone(at, { freq: 3200, to: 1800, dur: 0.035, type: 'triangle', gain: 0.03, attack: 0.001 }); },
+  latch: (at) => { tone(at, { freq: 140, to: 60, dur: 0.12, type: 'sine', gain: 0.16, attack: 0.002 }); tone(at, { freq: 3200, to: 1800, dur: 0.035, type: 'triangle', gain: 0.03, attack: 0.001 }); },
 };
 
 export function play(name, arg) {
