@@ -1,0 +1,422 @@
+// Force Routes: screens, input and the frame loop. Rules live in rules.js, drawing in draw.js.
+import { source, detectSupport, now } from '../js/source.js';
+import { h } from '../js/ui.js';
+import { CRAGS, findRoute, routeGrade, newRun, step, result, calibrateMax, unlocked, record, WARMUP, pilot, phaseAt, duration, TUNING } from './rules.js';
+import { Scene, layout } from './draw.js';
+import * as sfx from './sfx.js';
+
+// ---- saved state ---------------------------------------------------------------------------------
+const KEY = 'force.game.v1';
+const RUNS_KEPT = 40;
+const save = (() => {
+  let d = { max: null, progress: {}, runs: [], muted: false };
+  try { Object.assign(d, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch {}
+  return {
+    get: () => d,
+    set(patch) {
+      d = { ...d, ...patch };
+      try { localStorage.setItem(KEY, JSON.stringify(d)); } catch {}
+    },
+  };
+})();
+sfx.setMuted(!!save.get().muted);
+
+// ---- input: the scale, practice (finger drag) or demo (?sim=1) -----------------------------------------
+const support = detectSupport();
+const params = new URLSearchParams(location.search);
+const input = {
+  mode: params.get('sim') === '1' ? 'demo' : 'none', // none | scale | practice | demo
+  practiceMax: 40,
+  aim: 0, // practice/demo: what the hand is trying to pull (fraction of max)
+  kg: 0,
+  _last: 0,
+  // practice and demo behave like the scale: about 8 readings a second with a little lag
+  tick(t) {
+    if (this.mode !== 'practice' && this.mode !== 'demo') return;
+    if (t - this._last < 0.125) return;
+    const dt = t - this._last;
+    this._last = t;
+    const goal = this.aim * this.practiceMax;
+    this.kg += (1 - Math.exp(-dt / 0.15)) * (goal - this.kg) + (Math.random() - 0.5) * 0.15;
+    this.kg = Math.max(0, this.kg);
+  },
+  value() {
+    return this.mode === 'scale' ? Math.max(0, source.value ?? 0) : this.kg;
+  },
+  maxKg() {
+    return this.mode === 'scale' ? save.get().max?.kg || null : this.practiceMax;
+  },
+  live() {
+    if (this.mode !== 'scale') return true;
+    return source.signal().state === 'live';
+  },
+};
+source.addEventListener('status', () => { if (source.mode === 'ble') input.mode = 'scale'; render(); });
+
+// ---- screens -----------------------------------------------------------------------------------
+const app = document.getElementById('app');
+const canvas = document.getElementById('stage');
+const g = canvas.getContext('2d');
+let screen = { name: 'home' };
+let wakeLock = null;
+
+async function keepAwake(on) {
+  try {
+    if (on && !wakeLock && navigator.wakeLock) wakeLock = await navigator.wakeLock.request('screen');
+    if (!on && wakeLock) { await wakeLock.release(); wakeLock = null; }
+  } catch {}
+}
+
+function go(name, data = {}) {
+  sfx.play('ui');
+  screen = { name, ...data };
+  render();
+}
+
+function render() {
+  const busy = screen.name === 'climb' || screen.name === 'maxtest';
+  canvas.hidden = screen.name !== 'climb';
+  document.body.classList.toggle('busy', busy);
+  app.replaceChildren(...[views[screen.name]?.()].flat().filter(Boolean));
+}
+
+const stars = (n, total = 3, cls = '') => h('span', { class: `stars ${cls}`, 'aria-label': `${n} of ${total} stars` }, ...Array.from({ length: total }, (_, i) => h('span', { class: i < n ? 'on' : '' }, '★')));
+const dots = (n) => h('span', { class: 'grade', 'aria-label': `Grade ${n} of 5` }, ...Array.from({ length: 5 }, (_, i) => h('i', { class: i < n ? 'on' : '' })));
+const kg = (x) => (x == null ? '—' : `${x.toFixed(1)} kg`);
+
+function inputBar() {
+  const m = input.mode;
+  const scaleOn = m === 'scale';
+  const sig = scaleOn ? source.signal().state : null;
+  return h('div', { class: 'inputs' },
+    h('button', {
+      class: `chip ${scaleOn ? 'on' : ''}`,
+      onclick: async () => {
+        sfx.unlock();
+        if (scaleOn) return;
+        try { await source.connect(); input.mode = 'scale'; } catch {}
+        render();
+      },
+      disabled: !support.ok && !scaleOn,
+    }, h('i', { class: `dot ${sig || ''}` }), scaleOn ? (sig === 'live' ? 'Scale live' : 'Scale: waiting') : 'Connect scale'),
+    h('button', { class: `chip ${m === 'practice' ? 'on' : ''}`, onclick: () => { sfx.unlock(); input.mode = m === 'practice' ? 'none' : 'practice'; render(); } }, 'Practice by touch'),
+    h('button', { class: 'chip icon', 'aria-label': save.get().muted ? 'Sound off' : 'Sound on', onclick: () => { save.set({ muted: !save.get().muted }); sfx.setMuted(save.get().muted); render(); } }, save.get().muted ? '🔇' : '🔊'),
+  );
+}
+
+const views = {
+  home() {
+    const s = save.get();
+    const max = s.max;
+    const needMax = input.mode === 'scale' && !max;
+    const ready = input.mode !== 'none';
+    return [
+      h('header', { class: 'hero' },
+        h('p', { class: 'kicker' }, 'Force'),
+        h('h1', {}, 'Routes'),
+        h('p', { class: 'lede' }, 'Climb by holding your force in the band. Every hold is a % of your max.')),
+      inputBar(),
+      !support.ok && input.mode !== 'scale' ? h('p', { class: 'note' }, support.iOS ? 'iPhone browsers cannot read Bluetooth scales. You can still practise by touch.' : 'To use the scale, open this in Chrome on Android with chrome://flags/#enable-experimental-web-platform-features turned on.') : null,
+      h('section', { class: 'card max' },
+        h('div', {},
+          h('p', { class: 'label' }, 'Your max'),
+          h('p', { class: 'big' }, input.mode === 'practice' || input.mode === 'demo' ? `${input.practiceMax} kg (practice)` : kg(max?.kg)),
+          max && input.mode === 'scale' ? h('p', { class: 'muted small' }, `${max.source === 'test' ? 'Tested' : 'Entered'} ${new Date(max.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`) : null),
+        h('div', { class: 'row' },
+          h('button', { class: 'btn', disabled: input.mode !== 'scale', onclick: () => go('warmup', { i: 0, t0: null }) }, 'Test max'),
+          h('button', { class: 'btn ghost', onclick: enterMax }, 'Enter')),
+        screen.entering ? maxForm() : null),
+      ...CRAGS.map((crag) => {
+        const open = unlocked(s.progress, crag);
+        const got = crag.routes.reduce((a, r) => a + (s.progress[r.id]?.stars || 0), 0);
+        return h('section', { class: 'crag' },
+          h('div', { class: 'crag-head' }, h('h2', {}, crag.name), h('span', { class: 'muted' }, `★ ${got} / ${crag.routes.length * 3}`)),
+          h('p', { class: 'muted' }, crag.blurb),
+          h('ol', { class: 'routes' }, ...crag.routes.map((r) => {
+            const p = s.progress[r.id];
+            const locked = !open.has(r.id);
+            const secs = r.holds.reduce((a, x) => a + x.secs, 0);
+            return h('li', {},
+              h('button', {
+                class: `route ${locked ? 'locked' : ''}`,
+                disabled: locked || !ready || needMax,
+                onclick: () => startClimb(r.id),
+              },
+              h('span', { class: 'name' }, r.name),
+              h('span', { class: 'meta' }, dots(routeGrade(r)), `${r.holds.length} holds · ${secs} s`),
+              locked ? h('span', { class: 'lock' }, '🔒 Star the last route') : h('span', { class: 'best' }, stars(p?.stars || 0), p?.accuracy ? ` ${Math.round(p.accuracy * 100)}%` : '')));
+          })));
+      }),
+      !ready ? h('p', { class: 'note' }, 'Connect the scale or turn on practice to climb.') : needMax ? h('p', { class: 'note' }, 'Test or enter your max first. Every target is a % of it.') : null,
+      h('p', { class: 'foot muted small' }, h('a', { href: '../' }, '← Force'), ' · Not medical advice. Warm up before hard pulls and stop if anything hurts.'),
+    ];
+  },
+
+  warmup() {
+    // four pulls by feel before a max test; the loop drives the timer
+    const w = WARMUP[screen.i];
+    return h('section', { class: 'full' },
+      h('p', { class: 'kicker' }, `Warm-up ${screen.i + 1} of ${WARMUP.length}`),
+      h('h1', { class: 'huge', id: 'wu-label' }, screen.t0 == null ? 'Ready?' : w.label),
+      h('p', { class: 'giant', id: 'wu-time' }, ''),
+      h('p', { class: 'live', id: 'wu-kg' }, ''),
+      h('p', { class: 'muted' }, 'Pull by feel: easy, moderate, firm, strong. Rest when it says rest.'),
+      h('div', { class: 'row center' },
+        screen.t0 == null ? h('button', { class: 'btn', onclick: () => { sfx.unlock(); source.zero(); screen.t0 = now() + 3; render(); } }, 'Start warm-up') : null,
+        h('button', { class: 'btn ghost', onclick: () => go('maxtest', { stage: 'ready' }) }, "I'm warm, skip"),
+        h('button', { class: 'btn ghost', onclick: () => go('home') }, 'Cancel')));
+  },
+
+  maxtest() {
+    const st = screen.stage;
+    return h('section', { class: 'full' },
+      h('p', { class: 'kicker' }, 'Max pull'),
+      h('h1', { class: 'huge', id: 'mx-label' }, st === 'ready' ? 'Hard, not reckless' : st === 'done' ? kg(screen.max) : ''),
+      h('p', { class: 'giant', id: 'mx-time' }, ''),
+      h('p', { class: 'live', id: 'mx-kg' }, ''),
+      st === 'ready' ? h('p', { class: 'muted' }, 'Hands off while it zeroes, then pull as hard as you safely can for 5 s on the countdown. Your max is your best second.') : null,
+      st === 'done' ? h('p', { class: 'muted' }, screen.max < 3 ? 'That looked like no pull at all. Try again.' : 'Save it, and every route sets its targets from this.') : null,
+      h('div', { class: 'row center' },
+        st === 'ready' ? h('button', { class: 'btn', onclick: () => { sfx.unlock(); keepAwake(true); screen = { name: 'maxtest', stage: 'zero', t0: now(), samples: [] }; render(); } }, 'Start') : null,
+        st === 'done' && screen.max >= 3 ? h('button', { class: 'btn', onclick: () => { save.set({ max: { kg: screen.max, at: Date.now(), source: 'test' } }); go('home'); } }, 'Save max') : null,
+        st === 'done' ? h('button', { class: 'btn ghost', onclick: () => go('maxtest', { stage: 'ready' }) }, 'Again') : null,
+        h('button', { class: 'btn ghost', onclick: () => { keepAwake(false); go('home'); } }, 'Cancel')));
+  },
+
+  climb() {
+    return h('div', { class: 'climb-ui' },
+      h('button', { class: 'chip quit', onclick: quitClimb }, 'Quit'));
+  },
+
+  result() {
+    const { res, route } = screen;
+    const s = save.get();
+    const crag = CRAGS.find((c) => c.routes.some((r) => r.id === route.id));
+    const idx = crag.routes.findIndex((r) => r.id === route.id);
+    const next = crag.routes[idx + 1];
+    const nextOpen = next && unlocked(s.progress, crag).has(next.id);
+    return h('section', { class: 'result' },
+      h('p', { class: 'kicker' }, route.name),
+      h('h1', { class: 'huge' }, res.fell ? 'Fell off' : 'Topped out'),
+      stars(res.stars, 3, 'big reveal'),
+      h('div', { class: 'stats' },
+        h('div', {}, h('p', { class: 'label' }, 'Accuracy'), h('p', { class: 'big' }, `${Math.round(res.accuracy * 100)}%`)),
+        h('div', {}, h('p', { class: 'label' }, 'Score'), h('p', { class: 'big' }, String(res.score))),
+        h('div', {}, h('p', { class: 'label' }, 'Holds'), h('p', { class: 'big' }, `${res.reached}/${route.holds.length}`))),
+      h('div', { class: 'holdbars' }, ...route.holds.map((x, i) => {
+        const a = i < res.reached ? res.holds[i] : null;
+        return h('div', { class: 'hb' },
+          h('div', { class: 'bar' }, h('i', { style: { height: `${Math.round((a ?? 0) * 100)}%` }, class: a >= 0.88 ? 'clean' : a >= 0.6 ? 'ok' : 'low' })),
+          h('span', {}, `${Math.round(x.from * 100)}${x.to != null && x.to !== x.from ? `→${Math.round(x.to * 100)}` : ''}%`));
+      })),
+      res.newMax && input.mode === 'scale' ? h('div', { class: 'note' }, `You held ${Math.round(res.peak * 100)}% of your max for a second. Your max is probably higher.`,
+        h('button', { class: 'btn small', onclick: () => { save.set({ max: { kg: save.get().max.kg * res.peak, at: Date.now(), source: 'climb' } }); render(); } }, `Use ${kg(save.get().max.kg * res.peak)}`)) : null,
+      res.fell ? h('p', { class: 'muted' }, res.reached ? `You came off on hold ${res.reached}. Stay in the band and your grip comes back.` : 'You came off before the first hold.') : null,
+      h('div', { class: 'row center' },
+        h('button', { class: 'btn', onclick: () => startClimb(route.id) }, 'Climb again'),
+        nextOpen ? h('button', { class: 'btn ghost', onclick: () => startClimb(next.id) }, `Next: ${next.name}`) : null,
+        h('button', { class: 'btn ghost', onclick: () => go('home') }, 'Routes')));
+  },
+};
+
+function enterMax() {
+  screen.entering = !screen.entering;
+  render();
+  document.getElementById('max-in')?.focus();
+}
+function maxForm() {
+  const cur = save.get().max?.kg;
+  return h('form', {
+    class: 'row max-form',
+    onsubmit: (e) => {
+      e.preventDefault();
+      const n = Number(String(e.target.elements.kg.value).replace(',', '.'));
+      if (!(Number.isFinite(n) && n >= 3 && n <= 300)) return;
+      save.set({ max: { kg: n, at: Date.now(), source: 'entered' } });
+      screen.entering = false;
+      render();
+    },
+  },
+  h('input', { id: 'max-in', name: 'kg', type: 'number', inputmode: 'decimal', min: 3, max: 300, step: 0.1, value: cur ? cur.toFixed(1) : '', placeholder: 'kg', 'aria-label': 'Your max in kg' }),
+  h('button', { class: 'btn', type: 'submit' }, 'Save'));
+}
+
+// ---- climbing ----------------------------------------------------------------------------------
+let climb = null;
+
+function startClimb(id) {
+  const route = findRoute(id);
+  sfx.unlock();
+  keepAwake(true);
+  // "hands off" for 1.5 s so the scale zeroes on nothing, then the route clock starts on the start jug
+  climb = { route, run: newRun(route), scene: new Scene(route), handsOffUntil: now() + 1.5, zeroed: false, samples: [], lastT: null, f: 0, lastTick: null };
+  go('climb');
+}
+
+function quitClimb() {
+  if (!climb) return;
+  climb = null;
+  keepAwake(false);
+  go('home');
+}
+
+function finishClimb() {
+  const { run, route, samples } = climb;
+  const res = result(run);
+  const s = save.get();
+  const runs = [...s.runs, { at: Date.now(), route: route.id, mode: input.mode, maxKg: input.maxKg(), res, samples }].slice(-RUNS_KEPT);
+  // practice and demo climbs don't earn stars: they aren't real pulls
+  if (input.mode === 'scale') save.set({ progress: record(s.progress, res), runs });
+  else save.set({ runs });
+  setTimeout(() => {
+    keepAwake(false);
+    screen = { name: 'result', res, route };
+    climb = null;
+    render();
+    res.stars && [0, 1, 2].slice(0, res.stars).forEach((i) => setTimeout(() => sfx.play('star', i), 350 + i * 380));
+  }, run.fell ? 1800 : 2200);
+}
+
+function climbFrame(t, dt) {
+  const L = layout(canvas.clientWidth, canvas.clientHeight);
+  const { run, scene } = climb;
+  const maxKg = input.maxKg();
+  if (input.mode === 'demo') input.aim = pilot(run, 0.3);
+  input.tick(t);
+  const f = input.value() / maxKg;
+  climb.f += (f - climb.f) * (1 - Math.exp(-dt / 0.07)); // smooth between ~8 Hz readings for drawing only
+  let paused = null;
+  if (t < climb.handsOffUntil) {
+    paused = ['Hands off', 'Zeroing the scale'];
+  } else {
+    if (!climb.zeroed) { if (input.mode === 'scale') source.zero(); climb.zeroed = true; sfx.play('go'); }
+    if (!input.live()) paused = ['Waiting for the scale', 'The clock is paused. It carries on when the signal comes back.'];
+    else if (!run.done) {
+      const events = step(run, Math.min(dt, 0.1), f);
+      climb.samples.push([+run.t.toFixed(3), +(f * maxKg).toFixed(2)]);
+      for (const e of events) {
+        scene.onEvent(e, run, L);
+        if (e.type === 'tick') sfx.play('tick', e.n);
+        else if (e.type === 'hold') sfx.play('hold');
+        else if (e.type === 'rest') sfx.play('rest');
+        else if (e.type === 'lock') sfx.play('lock');
+        else if (e.type === 'slip') sfx.play('slip');
+        else if (e.type === 'holdDone') sfx.play('holdDone', e.accuracy);
+        else if (e.type === 'fell') sfx.play('fell');
+        else if (e.type === 'top') sfx.play('top');
+        else if (e.type === 'newMax') sfx.play('newMax');
+      }
+      // a low pulse every half second while you're out of the band, so you can hear it without looking
+      const ph = phaseAt(run.tl, run.t);
+      if (ph.kind === 'hold' && !run.inBand && run.t - ph.start > TUNING.settle && (climb.lastWarn == null || run.t - climb.lastWarn > 0.5)) { climb.lastWarn = run.t; sfx.play('warn'); }
+      if (run.done) finishClimb();
+    }
+  }
+  scene.update(paused ? 0 : dt, run, climb.f);
+  scene.render(g, L, run, climb.f, { paused, practice: input.mode === 'practice' });
+}
+
+// ---- warm-up and max test run off the same frame loop -------------------------------------------
+function warmupFrame(t) {
+  if (screen.t0 == null) return;
+  const w = WARMUP[screen.i];
+  const el = (id) => document.getElementById(id);
+  const into = t - screen.t0;
+  const v = input.value();
+  if (el('wu-kg')) el('wu-kg').textContent = kg(v);
+  let label, left;
+  if (into < 0) { label = 'Get ready'; left = -into; }
+  else if (into < w.secs) { label = w.label; left = w.secs - into; }
+  else if (into < w.secs + w.rest) { label = 'Rest'; left = w.secs + w.rest - into; }
+  else {
+    if (screen.i + 1 < WARMUP.length) { screen.i++; screen.t0 = t + 0.01; sfx.play('hold'); render(); }
+    else go('maxtest', { stage: 'ready' });
+    return;
+  }
+  const sec = Math.ceil(left);
+  if (screen.lastSec !== sec) {
+    if (sec <= 3 && sec >= 1) sfx.play('tick', sec);
+    if (screen.lastLabel !== label) { if (label === 'Rest') sfx.play('rest'); else if (label !== 'Get ready') sfx.play('hold'); }
+    screen.lastSec = sec;
+    screen.lastLabel = label;
+  }
+  if (el('wu-label')) el('wu-label').textContent = label;
+  if (el('wu-time')) el('wu-time').textContent = String(sec);
+}
+
+function maxFrame(t) {
+  const el = (id) => document.getElementById(id);
+  if (screen.stage !== 'zero' && screen.stage !== 'count' && screen.stage !== 'pull') return;
+  const into = t - screen.t0;
+  const v = input.value();
+  if (el('mx-kg')) el('mx-kg').textContent = kg(v);
+  let label, left;
+  if (screen.stage === 'zero') {
+    label = 'Hands off'; left = 1.5 - into;
+    if (into >= 1.5) { source.zero(); screen.stage = 'count'; screen.t0 = t; }
+  } else if (screen.stage === 'count') {
+    label = 'Get on'; left = 3 - into;
+    if (into >= 3) { screen.stage = 'pull'; screen.t0 = t; screen.samples = []; sfx.play('hold'); }
+  } else {
+    label = 'PULL'; left = 5 - into;
+    screen.samples.push([t, v]);
+    if (into >= 5) {
+      sfx.play('rest');
+      keepAwake(false);
+      screen = { name: 'maxtest', stage: 'done', max: calibrateMax(screen.samples) };
+      render();
+      return;
+    }
+  }
+  const sec = Math.max(1, Math.ceil(left));
+  if (screen.lastSec !== sec && screen.stage !== 'zero') { if (sec <= 3) sfx.play('tick', sec); screen.lastSec = sec; }
+  if (el('mx-label')) el('mx-label').textContent = label;
+  if (el('mx-time')) el('mx-time').textContent = String(sec);
+}
+
+// ---- frame loop --------------------------------------------------------------------------------
+let lastFrame = null;
+function frame() {
+  const t = now();
+  const dt = lastFrame == null ? 0 : Math.min(0.1, t - lastFrame);
+  lastFrame = t;
+  if (input.mode !== 'scale') input.tick(t);
+  if (screen.name === 'climb' && climb) {
+    fit();
+    climbFrame(t, dt);
+  } else if (screen.name === 'warmup') warmupFrame(t);
+  else if (screen.name === 'maxtest') maxFrame(t);
+  requestAnimationFrame(frame);
+}
+
+function fit() {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const w = canvas.clientWidth, hh = canvas.clientHeight;
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(hh * dpr)) {
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(hh * dpr);
+  }
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+
+// practice: the finger's height on the screen is how hard you pull, up to the top of the trace
+function aimFromPointer(e) {
+  if (input.mode !== 'practice') return;
+  const top = climb?.scene.top ?? 1;
+  input.aim = Math.max(0, Math.min(top, (1 - e.clientY / window.innerHeight) * top * 1.15 - 0.05));
+}
+canvas.addEventListener('pointerdown', (e) => { canvas.setPointerCapture(e.pointerId); aimFromPointer(e); });
+canvas.addEventListener('pointermove', (e) => { if (e.buttons || e.pointerType === 'mouse') aimFromPointer(e); });
+canvas.addEventListener('pointerup', () => { if (input.mode === 'practice') input.aim = 0; });
+window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && screen.name === 'climb') quitClimb(); });
+
+// keep the signal chip honest on the home screen
+setInterval(() => { if (screen.name === 'home' && input.mode === 'scale' && !screen.entering) render(); }, 1500);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && (screen.name === 'climb' || screen.name === 'maxtest')) keepAwake(true); });
+
+if (input.mode === 'none' && support.ok) source.resume().then((ok) => { if (ok) { input.mode = 'scale'; render(); } });
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('../sw.js').catch(() => {});
+render();
+requestAnimationFrame(frame);
+if (params.get('route') && input.mode === 'demo') startClimb(params.get('route'));
+window.game = { input, save, source, duration };

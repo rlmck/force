@@ -2,6 +2,10 @@
 
 `APP_VERSION` (core.js) and `package.json` follow the release. `VERSION` in `site/sw.js` gets a `-n` suffix that is bumped on every deploy.
 
+## 1.7.0 (sw `force-1.7.0-1`)
+
+- **Force Routes**, a climbing game at `/game/`. Test or enter your max, then climb routes where every hold is a % of it (for example 15 s at 20 %). Stay in the ± 5 % band to keep your grip; drift out and the climber slips, and 3 s out means a fall. Holds can ramp or sway. Pump builds above 35 % of max and recovers on the jugs between holds. Stars on accuracy unlock the next route. A warm-up by feel comes before the max pull. Practice by touch works without the scale, and `?sim=1` plays itself. Grip, pump and star thresholds are game tuning, not physiology, and need checking on the real scale.
+
 ## 1.6.0 (sw `force-1.6.0-1`)
 
 - Max strength has a **load test**: one all-out 12 s pull per grip and hand. Your ladder load is the mean force over the last 3 s, rounded down to 0.5 kg (Inferred; `testPct` in Settings, 80–100 %). New blocks and single sessions offer these loads for 60 days.
