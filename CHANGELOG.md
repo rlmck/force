@@ -2,6 +2,10 @@
 
 `APP_VERSION` (core.js) and `package.json` follow the release. `VERSION` in `site/sw.js` gets a `-n` suffix that is bumped on every deploy.
 
+## 1.12.0 fix (sw `force-1.12.0-2`)
+
+- Crags can be picked again: the map labels now select on press (they move with the flyby, so a click could land off them), and the home screen has a row of crag buttons as well.
+
 ## 1.12.0 (sw `force-1.12.0-1`)
 
 - Force Routes opens on **Portland in 3D**: the real island from the Environment Agency's LIDAR heights, coloured from a cloud-free Copernicus Sentinel-2 pass (July 2024), with the West Cliffs, the quarries, the Verne, Chesil Beach, the harbour walls and the Bill lighthouse. A drone loops the island past the crags; tap a crag and it flies out in front of that cliff.

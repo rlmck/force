@@ -248,7 +248,9 @@ export class PortlandView {
       el.type = 'button';
       el.innerHTML = '<b></b><span></span>';
       el.querySelector('b').textContent = c.name;
-      el.addEventListener('click', () => this.onPick?.(c.id));
+      // pick on press, not click: the label moves with the flyby, so the release can land off it
+      el.addEventListener('pointerdown', (e) => { e.preventDefault(); this.onPick?.(c.id); });
+      el.addEventListener('click', (e) => { if (e.detail === 0) this.onPick?.(c.id); }); // keyboard
       this.pins.append(el);
       c.pin = el;
     }
