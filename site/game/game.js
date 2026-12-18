@@ -181,12 +181,23 @@ const views = {
     const top = h('header', { class: 'maptop' },
       h('div', {}, h('p', { class: 'kicker' }, 'Force Routes'), h('h1', {}, crag ? crag.name : 'Portland')),
       h('button', { class: 'chip icon', 'aria-label': s.muted ? 'Sound off' : 'Sound on', onclick: () => { save.set({ muted: !s.muted }); sfx.setMuted(save.get().muted); render(); } }, s.muted ? '🔇' : '🔊'));
-    if (crag) return [top, cragSheet(crag, s, canClimb, ready, needMax)];
+    // crag cards: each has a window with a small live flyby of that crag (drawn by portland3d)
+    const pick = (id) => { sfx.unlock(); sfx.play('ui'); screen.crag = id; render(); };
+    const cards = [];
+    const cardRow = portland ? h('div', { class: 'cards' }, ...PORTLAND.map((c) => {
+      const win = h('i', { class: 'win' });
+      cards.push({ id: c.id, el: win });
+      const got = c.routes.reduce((a, r) => a + (s.progress[r.id]?.stars || 0), 0);
+      return h('button', { class: `ccard ${crag?.id === c.id ? 'on' : ''}`, onclick: () => pick(crag?.id === c.id ? null : c.id) },
+        win, h('b', {}, c.name), h('span', {}, `${c.routes[0].grade}–${c.routes.at(-1).grade} · ★ ${got}/${c.routes.length * 3}`));
+    })) : null;
+    if (portland) portland.setCards(cards);
+    if (cardRow) requestAnimationFrame(() => cardRow.querySelector('.ccard.on')?.scrollIntoView({ inline: 'center', block: 'nearest' }));
+    if (crag) return [top, h('div', { class: 'bottom' }, cardRow, cragSheet(crag, s, canClimb, ready, needMax))];
     return [
       top,
-      h('section', { class: 'dock' },
-        // always a plain list of crags too: the moving map labels are hard to hit on some screens
-        h('div', { class: portland ? 'cragrow' : 'craglist' }, ...PORTLAND.map((c) => h('button', { class: 'btn ghost', onclick: () => { sfx.unlock(); sfx.play('ui'); screen.crag = c.id; render(); } }, c.name))),
+      h('div', { class: 'bottom' }, cardRow, h('section', { class: 'dock' },
+        portland ? null : h('div', { class: 'craglist' }, ...PORTLAND.map((c) => h('button', { class: 'btn ghost', onclick: () => pick(c.id) }, c.name))),
         weeklyPill(s, canClimb),
         inputBar(),
         h('div', { class: 'maxrow' },
@@ -196,7 +207,7 @@ const views = {
         screen.entering ? maxForm() : null,
         !support.ok && input.mode === 'none' ? h('p', { class: 'note' }, support.iOS ? 'iPhone browsers cannot read Bluetooth scales. You can still practise by touch.' : 'To use the scale, open this in Chrome on Android with chrome://flags/#enable-experimental-web-platform-features turned on.') : null,
         !ready ? h('p', { class: 'note' }, 'Connect the scale or turn on practice to climb.') : needMax ? h('p', { class: 'note' }, 'Test or enter your max first. Every target is a % of it.') : null,
-        h('p', { class: 'credits' }, h('a', { href: '../' }, '← Force'), ' · Not medical advice. Terrain © Environment Agency (OGL) · Imagery: Copernicus Sentinel-2 (2024) · Routes: UKC logbook')),
+        h('p', { class: 'credits' }, h('a', { href: '../' }, '← Force'), ' · Not medical advice. Terrain © Environment Agency (OGL) · Imagery: Copernicus Sentinel-2 (2024) · Routes: UKC logbook'))),
     ];
   },
 
