@@ -5,11 +5,13 @@
 // to the 2D scene if WebGL isn't there.
 import * as THREE from './vendor/three.module.min.js';
 import { Rig3D } from './rig3d.js';
+import { rockMaterial } from './rock.js';
 import { phaseAt, targetAt, isHidden, TUNING, HOLD_TYPES } from './rules.js';
 import { solvePose } from './climber.js';
 
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const lerp = (a, b, k) => a + (b - a) * k;
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 const damp = (dt, tau) => 1 - Math.exp(-dt / tau);
 const ease = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
 const UI = { chalk: '#f4efe6', amber: '#ffb21e', cold: '#7cc8ff', hot: '#ff5a4e', ok: '#62d69e', muted: 'rgba(244,239,230,0.55)' };
@@ -80,14 +82,14 @@ function dotTexture() {
 // ---- the wall ------------------------------------------------------------------------------------
 // Portland limestone is horizontally bedded: pale cream rock in beds about a metre and a half deep,
 // each with a small lip, grey water streaks and patches of orange lichen. z is out of the wall.
-function makeWallZ(seed) {
+function makeWallZ(seed, bend = true) {
   return (x, y) => {
     const near = clamp(Math.abs(x) / 3, 0, 1); // the line itself is kept fairly smooth so limbs don't sink into it
     const s = y / 1.6 + (fbm(x * 0.12, y * 0.05, seed) - 0.5) * 0.9;
     const fr = s - Math.floor(s);
     const bed = 0.12 * fr + (fr > 0.94 ? -0.12 * (fr - 0.94) / 0.06 : 0);
     const rough = (fbm(x * 0.45, y * 0.45, seed + 3) - 0.5) * lerp(0.22, 0.9, near) + (fbm(x * 2.2, y * 2.2, seed + 9) - 0.5) * 0.06;
-    const bay = 0.006 * x * x; // the cliff bends forward on both sides, so the shot is framed
+    const bay = bend ? 0.006 * x * x : 0; // the cliff bends forward on both sides, so the shot is framed
     return bed + rough + bay;
   };
 }
@@ -123,20 +125,25 @@ class PolyCurve extends THREE.Curve {
 }
 
 export class World {
-  constructor(route, run) {
+  // opts.cliff: the real face from PortlandView.cliff(), to climb the actual rock with the island round it
+  constructor(route, run, opts = {}) {
     this.route = route;
     this.run = run;
     this.tl = run.tl;
     const seed = seedOf(route.id);
     this.seed = seed;
     this.rand = rng(seed);
-    this.wallZ = makeWallZ(seed % 1000);
+    this.real = opts.cliff || null;
+    window.__world = this; // for poking at in the console
+    // on the real cliff, the LIDAR face plus a little fine relief of beds and edges near the line
+    this.fineZ = makeWallZ(seed % 1000, !this.real);
+    this.wallZ = this.real ? (x, y) => this.real.depth(x, y) + this.fineZ(x, y) * 0.6 : this.fineZ;
     this.flowEvents = [];
     this.top = Math.max(0.8, Math.max(...route.holds.map((h) => Math.max(h.from, h.to ?? h.from) + (h.wave || 0) + (h.type === 'sloper' ? HOLD_TYPES.sloper.drift : 0) + (h.type === 'dyno' ? 0.08 : 0))) + 0.2);
     this.buildRoute();
     this.gl = renderer();
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(62, 0.5, 0.05, 900);
+    this.camera = this.real ? new THREE.PerspectiveCamera(62, 0.5, 0.1, 40000) : new THREE.PerspectiveCamera(62, 0.5, 0.05, 900);
     this.disposables = [];
     this.buildWorld();
     this.buildClimber();
@@ -185,6 +192,12 @@ export class World {
       pts.push({ x, y, kind: i < this.route.holds.length - 1 ? 'jug' : 'anchor', section: i });
       this.sections.push({ a, m, b: pts.length - 1, p: 0, type });
     });
+    if (this.real) {
+      // stretch the moves so the climb tops out at the real height of this bit of cliff
+      const k = clamp((this.real.H - 1.2 - 2) / (y - 2), 0.75, 2.2);
+      for (const p of pts) p.y = 2 + (p.y - 2) * k;
+      y = 2 + (y - 2) * k;
+    }
     for (const p of pts) p.z = this.wallZ(p.x, p.y);
     this.pts = pts;
     this.topY = y;
@@ -211,6 +224,8 @@ export class World {
     const sky = { zenith: new THREE.Color('#3f78c4'), horizon: new THREE.Color('#f3d9b2'), sun: new THREE.Color('#fff1d0') };
     S.fog = new THREE.Fog(sky.horizon.clone().lerp(new THREE.Color('#bcd3e8'), 0.5), 40, 260);
     this.sunDir = new THREE.Vector3(-0.45, 0.38, 0.8).normalize();
+    // on the real cliff the island draws the sky, sea and haze, and the sun comes from where it is there
+    if (this.real) { S.fog = null; this.sunDir.copy(this.real.sunDir); }
 
     // sky dome with a soft sun glow
     const skyMat = new THREE.ShaderMaterial({
@@ -224,13 +239,14 @@ export class World {
         gl_FragColor = vec4(c, 1.0); }`,
     });
     const skyMesh = new THREE.Mesh(new THREE.SphereGeometry(600, 32, 16), skyMat);
-    S.add(skyMesh);
+    if (!this.real) S.add(skyMesh);
     this.keep(skyMesh);
 
     // light: low afternoon sun over the sea onto the west-facing cliff
-    const hemi = new THREE.HemisphereLight('#b9d3f5', '#6d5f48', 0.75);
+    // (on the real cliff, the island's light, so the climb's rock and the island's match)
+    const hemi = this.real ? new THREE.HemisphereLight('#c3daf7', '#5f5a45', 1.0) : new THREE.HemisphereLight('#b9d3f5', '#6d5f48', 0.75);
     S.add(hemi);
-    const sun = new THREE.DirectionalLight('#ffd6a0', 2.3);
+    const sun = this.real ? new THREE.DirectionalLight('#ffe0b8', 2.6) : new THREE.DirectionalLight('#ffd6a0', 2.3);
     sun.castShadow = true;
     sun.shadow.mapSize.set(1024, 1024);
     const sc = sun.shadow.camera;
@@ -240,28 +256,40 @@ export class World {
     S.add(sun, sun.target);
     this.sun = sun;
 
-    // the cliff
-    const W = 64, H = top + 1.5, sx = 128, sy = Math.ceil(H * 2.6);
+    // the cliff: made up, or on the real cliff a detailed skin over the LIDAR face round the line,
+    // fading back into the island's own rock at its edges
+    const real = this.real, W = real ? 26 : 64, y0 = -1.5, H = (real ? real.H + 3 : top) - y0, sx = real ? 104 : 128, sy = Math.ceil(H * 2.6);
     const geo = new THREE.PlaneGeometry(W, H, sx, sy);
-    geo.translate(0, H / 2 - 1.5, 0);
+    geo.translate(0, H / 2 + y0, 0);
     const pos = geo.attributes.position;
     const col = new Float32Array(pos.count * 3);
+    const edge = (x, y) => Math.max(smooth(8, 13, Math.abs(x)), smooth(real.H, real.H + 3, y), smooth(0, y0, y));
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i), y = pos.getY(i);
-      let z = this.wallZ(x, y);
-      // the top lip rolls back into the grass
-      if (y > top - 0.6) z -= (y - (top - 0.6)) * 1.4;
+      let z;
+      if (real) { const e = edge(x, y); z = real.depth(x, y) + this.fineZ(x, y) * 0.6 * (1 - e) - e * 0.8; }
+      else {
+        z = this.wallZ(x, y);
+        // the top lip rolls back into the grass
+        if (y > top - 0.6) z -= (y - (top - 0.6)) * 1.4;
+      }
       pos.setZ(i, z);
-      const [r, g, b] = rockColour(x, y, z, this.seed % 1000, top);
+      const [r, g, b] = rockColour(x, y, z, this.seed % 1000, real ? real.H : top);
       col[i * 3] = r; col[i * 3 + 1] = g; col[i * 3 + 2] = b;
     }
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
     geo.computeVertexNormals();
-    const cliff = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0, flatShading: true }));
+    const cliff = new THREE.Mesh(geo, real ? rockMaterial({ vertexColors: true, toWorld: real.matrix, bump: 1 }) : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0, flatShading: true }));
     cliff.receiveShadow = true;
     S.add(cliff);
     this.keep(cliff);
+    if (!real) this.buildCove(W, top);
+    this.buildHolds();
+  }
 
+  // the made-up crag's surroundings: grass on top, the boulder slope and the sea
+  buildCove(W, top) {
+    const S = this.scene;
     // grass on top, running back inland
     const grassG = new THREE.PlaneGeometry(W, 60, 64, 24);
     grassG.rotateX(-Math.PI / 2);
@@ -315,7 +343,7 @@ export class World {
     }
     boulders.castShadow = boulders.receiveShadow = true;
     S.add(boulders);
-    this.keep(boulders);
+    this.keep(boulders, bGeo, bMat);
 
     // the sea, gently moving
     const seaG = new THREE.PlaneGeometry(700, 700, 90, 90);
@@ -326,7 +354,10 @@ export class World {
     S.add(sea);
     this.sea = sea;
     this.keep(sea);
+  }
 
+  buildHolds() {
+    const S = this.scene;
     // holds: rock-coloured, chalked, with a tint of the hold type so the line reads from below
     const holdGeo = new THREE.DodecahedronGeometry(1, 0);
     this.holdMeshes = [];
@@ -403,6 +434,7 @@ export class World {
     const gullMat = new THREE.MeshBasicMaterial({ color: '#f5f5f2', side: THREE.DoubleSide, fog: true });
     const wing = new THREE.BufferGeometry();
     wing.setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, 0, 0, -0.5, 0.12, -0.1, -0.05, 0, 0.18, 0, 0, 0, 0.5, 0.12, -0.1, 0.05, 0, 0.18]), 3));
+    const r = rng(this.seed + 7);
     for (let i = 0; i < 5; i++) {
       const g = new THREE.Mesh(wing.clone(), gullMat);
       g.userData = { r: 14 + r() * 20, h: 2 + r() * 14, sp: 0.05 + r() * 0.05, ph: r() * 6.28, cx: (r() - 0.5) * 20, cz: 18 + r() * 14 };
@@ -410,7 +442,7 @@ export class World {
       this.gulls.push(g);
       this.keep(g);
     }
-    this.keep(bGeo, bMat, holdGeo, footMat, metal, sling, gate, hanger, dog, krab, gullMat, wing);
+    this.keep(holdGeo, footMat, metal, sling, gate, hanger, dog, krab, gullMat, wing);
   }
 
   keep(...things) { this.disposables.push(...things); }
@@ -607,13 +639,7 @@ export class World {
     this.pointsObj.geometry.setDrawRange(0, this.parts.length);
 
     // sea swell
-    const sp = this.sea.geometry.attributes.position, base = this.seaBase;
-    for (let i = 0; i < sp.count; i++) {
-      const x = base[i * 3], z = base[i * 3 + 2];
-      sp.setY(i, base[i * 3 + 1] + Math.sin(x * 0.08 + t * 0.9) * 0.35 + Math.sin(z * 0.11 - t * 1.3) * 0.3);
-    }
-    sp.needsUpdate = true;
-    this.sea.geometry.computeVertexNormals();
+    if (this.sea) this.swell(t);
     for (const g of this.gulls) {
       const u = g.userData, a = u.ph + t * u.sp;
       g.position.set(u.cx + Math.cos(a) * u.r, this.hipWorld().y + u.h + Math.sin(t * 0.5 + u.ph) * 0.8, u.cz + Math.sin(a) * u.r * 0.5);
@@ -661,15 +687,26 @@ export class World {
     old.dispose();
   }
 
+  swell(t) {
+    const sp = this.sea.geometry.attributes.position, base = this.seaBase;
+    for (let i = 0; i < sp.count; i++) {
+      const x = base[i * 3], z = base[i * 3 + 2];
+      sp.setY(i, base[i * 3 + 1] + Math.sin(x * 0.08 + t * 0.9) * 0.35 + Math.sin(z * 0.11 - t * 1.3) * 0.3);
+    }
+    sp.needsUpdate = true;
+    this.sea.geometry.computeVertexNormals();
+  }
+
   updateCamera(dt, run, ph, hip) {
     const cam = this.camera;
     const t = this.clock;
     let off, look, tau = 0.45;
+    const R = this.real ? 1 : 0; // on a real cliff the wide shots go wider, to show where you are
     // establishing shot at the start, swooping in over the lead-in
     const intro = clamp(run.t / TUNING.lead, 0, 1);
     if (ph.kind === 'start' && !run.done) {
       const k = ease(intro);
-      off = new THREE.Vector3(lerp(9, 1.5, k), lerp(1, -0.9, k), lerp(22, 5.6, k));
+      off = new THREE.Vector3(lerp(R ? 16 : 9, 1.5, k), lerp(R ? 12 : 1, -0.9, k), lerp(R ? 42 : 22, 5.6, k));
       look = new THREE.Vector3(lerp(-3, -0.2, k), lerp(5, 1.1, k), 0);
       tau = 0.25;
     } else if (this.fall) {
@@ -678,13 +715,14 @@ export class World {
       tau = 0.12;
     } else if (this.topped) {
       const a = Math.min(1, this.topped / 3) * 1.2;
-      off = new THREE.Vector3(Math.sin(a) * 4.5 + 0.8, 0.8 + a, Math.cos(a) * 4.5 + 1);
+      const rad = R ? 8 : 4.5;
+      off = new THREE.Vector3(Math.sin(a) * rad + 0.8, 0.8 + a * (R ? 2 : 1), Math.cos(a) * rad + 1);
       look = new THREE.Vector3(-1.5 * a, 0.5, 2 * a);
       tau = 0.6;
     } else if (ph.kind === 'rest') {
       // pull wide along the cliff with the sea in shot
-      off = new THREE.Vector3(2.6, 1.5, 3.4);
-      look = new THREE.Vector3(-0.3, -0.5, 0.4);
+      off = R ? new THREE.Vector3(5, 2.5, 11) : new THREE.Vector3(2.6, 1.5, 3.4);
+      look = R ? new THREE.Vector3(-0.8, -1.5, 0.5) : new THREE.Vector3(-0.3, -0.5, 0.4);
       tau = 0.9;
     } else if (ph.kind === 'hold' && ph.type === 'dyno' && !run.holds[ph.index].stuck) {
       off = new THREE.Vector3(-1.5, -0.9, 2.8);
@@ -699,6 +737,11 @@ export class World {
     }
     const wantPos = new THREE.Vector3(hip.x, hip.y, hip.z).add(off);
     const wantLook = new THREE.Vector3(hip.x, hip.y, hip.z).add(look);
+    if (this.real) {
+      // keep the camera out of the island: above the ground and off the rock
+      wantPos.y = Math.max(wantPos.y, this.real.groundAt(wantPos.x, wantPos.z) + 1.2);
+      wantPos.z = Math.max(wantPos.z, this.wallZ(wantPos.x, wantPos.y) + 1.5);
+    }
     if (!this.camPos) { this.camPos = wantPos.clone(); this.camLook = wantLook.clone(); }
     this.camPos.lerp(wantPos, damp(dt, tau));
     this.camLook.lerp(wantLook, damp(dt, tau * 0.7));
@@ -716,12 +759,21 @@ export class World {
   render(g, L, run, f, { paused = null, practice = false } = {}) {
     const { r, canvas } = this.gl;
     const w = L.w, h = L.h;
-    const dpr = Math.min(1.75, window.devicePixelRatio || 1);
+    // the whole island behind a real cliff costs more to draw, so a touch fewer pixels there
+    const dpr = Math.min(this.real ? 1.5 : 1.75, window.devicePixelRatio || 1);
     if (r.getPixelRatio() !== dpr) r.setPixelRatio(dpr);
     const size = r.getSize(new THREE.Vector2());
     if (size.x !== w || size.y !== h) { r.setSize(w, h, false); this.camera.aspect = w / h; this.aspect = w / h; this.camera.updateProjectionMatrix(); }
     canvas.hidden = false;
-    r.render(this.scene, this.camera);
+    if (this.real) {
+      // Portland first, then the climb over it into the same depth buffer, so the two meet properly
+      const dt = Math.max(0, this.clock - (this.drawnAt ?? this.clock));
+      this.drawnAt = this.clock;
+      this.real.view.renderBackdrop(this.camera, this.real.matrix, dt, [9, 0.3, this.real.H + 1, 5]);
+      r.autoClear = false;
+      r.render(this.scene, this.camera);
+      r.autoClear = true;
+    } else r.render(this.scene, this.camera);
     g.clearRect(0, 0, w, h);
     this.drawHud(g, w, h, run, f, { paused, practice });
   }
@@ -904,7 +956,7 @@ export class World {
     this.rope.geometry.dispose();
     this.ropeMat.dispose();
     this.marker.material.dispose();
-    this.sea.material.dispose();
+    this.sea?.material.dispose();
     this.scene.clear();
   }
 }

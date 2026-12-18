@@ -30,7 +30,8 @@ E0, N1 = 366000, 75000  # top-left of the mosaic (British National Grid)
 # Patches: centre (lat, lon), size east-west and north-south in metres. They cover each crag's
 # cliff, undercliff and shore; the West Cliffs ones are long and thin because the cliff runs N-S.
 PATCHES = [
-    ('blacknor', 50.5397, -2.4548, 260, 560),
+    # centred on the upper cliff (Blacknor North to Far South), not the sea ledges below it
+    ('blacknor', 50.5397, -2.4530, 360, 560),
     # Fallen Slab: the huge tilted slab on the shore at Blacknor Beach, SY 68005 71945
     ('blacknor-beach', 50.5462, -2.4532, 260, 260),
     ('battleship', 50.5339, -2.4540, 260, 320),
@@ -113,6 +114,50 @@ def bake(Hc, cstep, CX, CZ, sat, meta, seed):
     return col
 
 
+class Photos:
+    """The EA's aerial photos (ea-raw/photo/25cm and 50cm, 1 km JPEG tiles, north up), sampled at
+    British National Grid points. Finest available first. Returns None where there's no photo."""
+    def __init__(self, raw):
+        self.dirs = [(d, r) for d, r in ((os.path.join(raw, 'photo', '25cm'), 0.25), (os.path.join(raw, 'photo', '50cm'), 0.5)) if os.path.isdir(d)]
+        self.cache = {}
+
+    def tile(self, d, res, e, n):
+        key = (d, e, n)
+        if key not in self.cache:
+            f = os.path.join(d, f'E{e}_N{n:03d}.jpg')
+            self.cache[key] = np.asarray(Image.open(f).convert('RGB')).astype(np.float32) / 255 if os.path.exists(f) else None
+        return self.cache[key]
+
+    def sample(self, E, N):
+        if not self.dirs:
+            return None
+        out = np.full(E.shape + (3,), np.nan, np.float32)
+        for d, res in reversed(self.dirs):  # coarse first, then finer over it
+            ek, nk = np.floor(E / 1000).astype(int), np.floor(N / 1000).astype(int)
+            for e, n in set(zip(ek.ravel().tolist(), nk.ravel().tolist())):
+                img = self.tile(d, res, e, n)
+                if img is None:
+                    continue
+                m = (ek == e) & (nk == n)
+                px = img.shape[1] / 1000.0
+                c = (E[m] - e * 1000) * px - 0.5
+                r = ((n + 1) * 1000 - N[m]) * px - 0.5
+                out[m] = np.stack([nd.map_coordinates(img[..., ch], [r, c], order=1, mode='nearest') for ch in range(3)], -1)
+        return out
+
+
+def with_photo(col, photo, Hc):
+    """Use the photo where there is one; keep the shape bake on steep faces (a top-down photo
+    stretches down a wall) and below the waterline."""
+    if photo is None:
+        return col
+    gy, gx = np.gradient(Hc)
+    have = ~np.isnan(photo[..., 0])
+    w = np.where(have, 1.0, 0.0) * (Hc > -0.5)
+    p = np.where(have[..., None], photo, col)
+    return col + (p - col) * w[..., None]
+
+
 def main(raw):
     meta = json.load(open(os.path.join(OUT, 'meta.json')))
     dsm, dtm = mosaic(raw, 'dsm'), mosaic(raw, 'dtm')
@@ -123,6 +168,7 @@ def main(raw):
     best = np.where(near, surf, np.where(np.isnan(dtm), surf, dtm))
     best[sea] = -2.0
     to_bng = Transformer.from_crs('EPSG:4326', 'EPSG:27700', always_xy=True)
+    photos = Photos(raw)
 
     # 1. the island grid, area-averaged to 7.5 m so it doesn't shimmer, from the 1 m data
     nx, nz, step, x0, z0 = meta['nx'], meta['nz'], meta['step'], meta['x0'], meta['z0']
@@ -167,10 +213,14 @@ def main(raw):
         H = Hb + (H - Hb) * k
         Image.fromarray(pack(H)).save(os.path.join(OUT, f'patch-{pid}.png'))
 
-        cnx, cnz = int(w_m / CSTEP) + 1, int(h_m / CSTEP) + 1
+        cs = 0.25 if photos.dirs else CSTEP  # the photos are 25 cm on the coast: keep it
+        cnx, cnz = int(w_m / cs) + 1, int(h_m / cs) + 1
         Hc = nd.zoom(H, (cnz / H.shape[0], cnx / H.shape[1]), order=1)
-        CX, CZ = np.meshgrid(px0 + np.arange(cnx) * CSTEP, pz0 + np.arange(cnz) * CSTEP)
-        col = bake(Hc, CSTEP, CX, CZ, sat, meta, sum(map(ord, pid)))
+        CX, CZ = np.meshgrid(px0 + np.arange(cnx) * cs, pz0 + np.arange(cnz) * cs)
+        col = bake(Hc, cs, CX, CZ, sat, meta, sum(map(ord, pid)))
+        if photos.dirs:
+            cE, cN = to_bng.transform(meta['lon0'] + CX / meta['kx'], meta['lat0'] - CZ / meta['ky'])
+            col = with_photo(col, photos.sample(cE, cN), Hc)
         Image.fromarray((np.clip(col, 0, 1) * 255).astype(np.uint8)).save(os.path.join(OUT, f'patch-{pid}.jpg'), quality=84)
         patches.append({'id': pid, 'x0': px0, 'z0': pz0, 'nx': pnx, 'nz': pnz, 'step': STEP})
         print(pid, pnx, pnz, float(np.nanmin(H)), float(np.nanmax(H)))
@@ -199,8 +249,19 @@ def main(raw):
             # colour at 2 m (a stand-in until the aerial photos are in)
             CX = ax[0] + ax[1] * ii / 2 + ax[2] * jj / 2; CZ = az[0] + az[1] * ii / 2 + az[2] * jj / 2
             col = bake(H, 2.0, CX, CZ, sat, meta, e * 100 + n)
-            Image.fromarray((np.clip(col, 0, 1) * 255).astype(np.uint8)).save(os.path.join(OUT, 't', tid + '.jpg'), quality=82)
-            tiles.append({'id': tid, 'n': TN, 'ax': [round(v, 4) for v in ax], 'az': [round(v, 4) for v in az]})
+            if photos.dirs:
+                # the tile's colour from the photos: 1 m (1024 px) always, 50 cm (2048 px) for close up
+                for size, suffix, q in ((1024, '', 84), (2048, '-hi', 82)):
+                    u = (np.arange(size) + 0.5) * (1000.0 / size)
+                    UE, UN = np.meshgrid(e * 1000 + u, (n + 1) * 1000 - u)
+                    ph = photos.sample(UE, UN)
+                    Hs = nd.zoom(H, size / H.shape[0], order=1)
+                    base = nd.zoom(col, (size / col.shape[0], size / col.shape[1], 1), order=1)
+                    out = with_photo(base, ph, Hs)
+                    Image.fromarray((np.clip(out, 0, 1) * 255).astype(np.uint8)).save(os.path.join(OUT, 't', tid + suffix + '.jpg'), quality=q)
+            else:
+                Image.fromarray((np.clip(col, 0, 1) * 255).astype(np.uint8)).save(os.path.join(OUT, 't', tid + '.jpg'), quality=82)
+            tiles.append({'id': tid, 'n': TN, 'hi': bool(photos.dirs), 'ax': [round(v, 4) for v in ax], 'az': [round(v, 4) for v in az]})
     meta['tiles'] = tiles
     meta['patches'] = patches
     meta['credits'] = ('Terrain: Environment Agency LIDAR Composite DTM and first-return DSM, 1 m (© Environment Agency copyright and/or database right 2026, '

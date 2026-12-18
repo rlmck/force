@@ -2,6 +2,13 @@
 
 `APP_VERSION` (core.js) and `package.json` follow the release. `VERSION` in `site/sw.js` gets a `-n` suffix that is bumped on every deploy.
 
+## 1.16.0 (sw `force-1.16.0-1`)
+
+- **Climb the real cliff**: a Portland route is now played on its actual face. The climb's rock follows the 1 m LIDAR face at that line (with fine beds and edges on top), the rest of the island is drawn round it in the same view, and the light comes from where the sun is on the island. The wide shots (getting on, shaking out, topping out) pull back to show the crag. The moves stretch so the route tops out at the real height of the cliff. `?flat=1` plays the old made-up crag.
+- **Routes found on the right bit of cliff**: each sector now looks for the tallest band of steep rock near its guidebook spot, not the steepest metre (which could be a sea ledge or a boulder). Blacknor South's climbs are now on the upper cliff, and its 1 m patch was moved to cover it.
+- **Portland stone shared**: the island and the climb use one rock shader (`rock.js`) with beds, streaks, patina, lichen and a little relief in the lighting close up, so they match where they meet.
+- **Lighter home screen on phones**: the crag cards' little flybys render one card per frame into their own textures, instead of every card every frame.
+
 ## 1.15.0 (sw `force-1.15.0-1`)
 
 - **The whole island from 2 m LIDAR**, not just the crags: 23 one-kilometre tiles, streamed with distance (a 2 m mesh is built only for tiles near the camera, 8 m further off, then dropped again to save memory), with skirts to hide cracks between levels. The crags keep their 1 m patches.
