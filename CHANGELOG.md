@@ -2,6 +2,10 @@
 
 `APP_VERSION` (core.js) and `package.json` follow the release. `VERSION` in `site/sw.js` gets a `-n` suffix that is bumped on every deploy.
 
+## 1.18.1 (sw `force-1.18.1-1`)
+
+- **Fallen Slab in the right place, at last**: the big fallen slab right on the shore at the foot of the landslip, its face to the sea (SY 67944 71864, a block standing ~16 m proud of the boulders in the LIDAR), placed from Ross's aerial screenshots. Fallen Slab Arête runs up its left edge, about 20 m. Sectors can now set `shift` (metres along the face) and `maxH` (so a line on a boulder doesn't run on up the slope behind it).
+
 ## 1.18.0 (sw `force-1.18.0-1`)
 
 - **Climbing as climbers move**: the staged moves are gone. Each hand move is one flowing cycle with overlapping phases: feet step up, the climber stands up over the high foot with the hips coming in, a quick reach on a long arm, then a soft settle back onto straight arms. The pull earns progress and the body follows it smoothly, easing to a stop off target. Arms stay long, bending at the top of a push and when over-gripping. (Movement model: Force Routes: how the climber moves.)

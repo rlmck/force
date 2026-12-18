@@ -1,5 +1,5 @@
 // Offline app shell: network first with a short timeout, falling back to the cache.
-const VERSION = 'force-1.18.0-1';
+const VERSION = 'force-1.18.1-1';
 const SHELL = [
   './', './index.html', './styles.css', './manifest.webmanifest',
   './js/app.js', './js/core.js', './js/sim.js', './js/source.js', './js/store.js', './js/audio.js', './js/ui.js',

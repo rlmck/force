@@ -493,22 +493,23 @@ export class PortlandView {
       return { x: -gx / l, z: -gz / l }; // downhill: out of the rock
     };
     // the band of steep ground through a point: walk out to its foot and in to its top
-    const band = (x, z) => {
+    const band = (x, z, maxH = Infinity) => {
       if (this.hAt(x, z) < 1 || slopeAt(x, z) < 0.9) return null;
       const n = normalAt(x, z);
       let fx = x, fz = z, tx = x, tz = z;
       // steep in this direction only, so a boulder's crest (the ground drops away behind) ends it
       const rise = (x1, z1, s) => this.hAt(x1 - n.x * s, z1 - n.z * s) - this.hAt(x1, z1);
       for (let k = 0; k < 80 && rise(fx, fz, -0.5) < -0.4; k++) { fx += n.x * 0.5; fz += n.z * 0.5; }
-      for (let k = 0; k < 120 && rise(tx, tz, 0.5) > 0.4; k++) { tx -= n.x * 0.5; tz -= n.z * 0.5; }
+      const fh = this.hAt(fx, fz);
+      for (let k = 0; k < 120 && rise(tx, tz, 0.5) > 0.4 && this.hAt(tx, tz) - fh < maxH; k++) { tx -= n.x * 0.5; tz -= n.z * 0.5; }
       return { fx, fz, tx, tz, n, h: this.hAt(tx, tz) - this.hAt(fx, fz) };
     };
     // the crag: the tallest band of cliff near the guidebook spot, not just the steepest metre
     // (that can be a sea-cliff ledge or a boulder in the undercliff)
-    const crag = (x0, z0, R) => {
+    const crag = (x0, z0, R, maxH, st) => {
       let best = null;
-      for (let dz = -R; dz <= R; dz += 3) for (let dx = -R; dx <= R; dx += 3) {
-        const b = band(x0 + dx, z0 + dz);
+      for (let dz = -R; dz <= R; dz += st) for (let dx = -R; dx <= R; dx += st) {
+        const b = band(x0 + dx, z0 + dz, maxH);
         if (!b) continue;
         const s = b.h - Math.hypot(dx, dz) / R * 6;
         if (!best || s > best.s) best = { ...b, x: x0 + dx, z: z0 + dz, s };
@@ -519,20 +520,24 @@ export class PortlandView {
       for (const sec of c.sectors || []) {
         const p = this.xz(sec.lat, sec.lon);
         // guidebook spots are rough, and often given at the path down: look a good way round
-        const f = crag(p.x, p.z, sec.spot ? 15 : 100);
+        // a spot (one boulder) is placed exactly, and maxH stops a line running on up the slope behind
+        const maxH = sec.maxH ?? Infinity; // null: no limit
+        const f = sec.spot ? crag(p.x, p.z, 8, maxH, 1) : crag(p.x, p.z, 100, maxH, 3);
         if (!f) continue;
         const side = { x: f.n.z, z: -f.n.x }; // left to right as you face the rock
         const rs = c.routes.filter((r) => r.sector === sec.id);
         rs.forEach((r, k) => {
-          const off = sec.spot ? (k - (rs.length - 1) / 2) * 3 : (k - (rs.length - 1) / 2) * 9;
+          // shift: metres along the face, for a line known to be off-centre (Fallen Slab's arête)
+          const off = (sec.spot ? (k - (rs.length - 1) / 2) * 3 : (k - (rs.length - 1) / 2) * 9) + (sec.shift || 0);
           const x = f.x + side.x * off, z = f.z + side.z * off;
           // in and out from the sea to the tallest bit of cliff at this spot along the crag
           let b = null;
-          for (let d = -24; d <= 24; d += 1) {
-            const c2 = band(x + f.n.x * d, z + f.n.z * d);
+          const D = sec.spot ? 4 : 24;
+          for (let d = -D; d <= D; d += 1) {
+            const c2 = band(x + f.n.x * d, z + f.n.z * d, maxH);
             if (c2 && (!b || c2.h - Math.abs(d) * 0.05 > b.h - Math.abs(b.d) * 0.05)) b = { ...c2, d };
           }
-          if (!b) b = band(f.x, f.z);
+          if (!b) b = band(f.x, f.z, maxH);
           const { fx, fz, tx, tz } = b;
           const pts = [];
           const len = Math.hypot(tx - fx, tz - fz), n = Math.max(2, Math.ceil(len / 0.5));

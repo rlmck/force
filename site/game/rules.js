@@ -119,7 +119,7 @@ export function climbFromGrade(id, grade, style = 'wall') {
 // Areas (Blacknor) hold sectors (Blacknor Beach, Blacknor South); a crag with no sectors is its own
 // one sector. Route ids are per sector, so they stay put if sectors move between areas.
 export const PORTLAND = Object.freeze(PORTLAND_CRAGS.map((c) => {
-  const sectors = (c.sectors || [{ ...c, name: c.name }]).map((s) => ({ id: s.id, name: s.name, lat: s.lat, lon: s.lon, spot: !!s.spot, style: s.style || c.style, climbs: s.climbs }));
+  const sectors = (c.sectors || [{ ...c, name: c.name }]).map((s) => ({ id: s.id, name: s.name, lat: s.lat, lon: s.lon, spot: !!s.spot, shift: s.shift || 0, maxH: s.maxH ?? null, style: s.style || c.style, climbs: s.climbs }));
   return Object.freeze({
     id: c.id, name: c.name, blurb: c.blurb, access: c.access, lat: c.lat, lon: c.lon, faces: c.faces,
     sectors: sectors.map(({ climbs, ...s }) => s),
