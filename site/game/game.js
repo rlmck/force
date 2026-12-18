@@ -299,7 +299,7 @@ function finishClimb() {
     climb = null;
     render();
     res.stars && [0, 1, 2].slice(0, res.stars).forEach((i) => setTimeout(() => sfx.play('star', i), 350 + i * 380));
-  }, run.fell ? 1800 : 2200);
+  }, run.fell ? 2400 : 3200);
 }
 
 function climbFrame(t, dt) {
@@ -329,7 +329,7 @@ function climbFrame(t, dt) {
         else if (e.type === 'slip') sfx.play('slip');
         else if (e.type === 'holdDone') sfx.play('holdDone', e.accuracy);
         else if (e.type === 'fell') sfx.play('fell');
-        else if (e.type === 'top') sfx.play('top');
+        else if (e.type === 'top') { sfx.play('top'); climb.slowUntil = t + 1.6; }
         else if (e.type === 'newMax') sfx.play('newMax');
       }
       // a low pulse every half second while you're out of the band, so you can hear it without looking
@@ -338,7 +338,9 @@ function climbFrame(t, dt) {
       if (run.done) finishClimb();
     }
   }
-  scene.update(paused ? 0 : dt, run, climb.f);
+  // slow motion for the top-out
+  const slow = climb.slowUntil && t < climb.slowUntil ? 0.35 : 1;
+  scene.update(paused ? 0 : dt * slow, run, climb.f, L);
   scene.render(g, L, run, climb.f, { paused, practice: input.mode === 'practice' });
 }
 

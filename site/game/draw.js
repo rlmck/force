@@ -1,6 +1,8 @@
 // Canvas drawing for the climb: the wall and climber on one side, the force trace on the other.
 // Everything is sized from the screen's short side so it reads from about 2 m away.
 import { phaseAt, targetAt, isHidden, HOLD_TYPES, TUNING } from './rules.js';
+import { Backdrop, paintCliff, themeFor } from './scenery.js';
+import { solvePose, drawClimber, drawDraw, drawRope } from './climber.js';
 
 const C = {
   bg: '#121315', bg2: '#1a1c1f', line: '#2d3136', chalk: '#f1eee8', muted: '#8d9299',
@@ -12,6 +14,7 @@ const TYPE_COLOURS = { edge: '#ff8a3d', crimp: '#ff5d6c', sloper: '#62d69e', bli
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const ease = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
 const lerp = (a, b, k) => a + (b - a) * k;
+const add = (p, x, y) => ({ x: p.x + x, y: p.y + y });
 
 function rng(seed) {
   let a = seed >>> 0;
@@ -32,8 +35,8 @@ export function layout(w, h) {
     const wallW = Math.round(w * 0.5);
     return { w, h, u, landscape, wall: { x: 0, y: 0, w: wallW, h }, panel: { x: wallW, y: 0, w: w - wallW, h } };
   }
-  // portrait: the wall on top, the force trace below it at full width
-  const wallH = Math.round(h * 0.44);
+  // portrait (the main layout): the wall on top, the force trace below it at full width
+  const wallH = Math.round(h * 0.56);
   return { w, h, u, landscape, wall: { x: 0, y: 0, w, h: wallH }, panel: { x: 0, y: wallH, w, h: h - wallH } };
 }
 
@@ -50,10 +53,16 @@ export class Scene {
       this.stops.push({ kind: 'hold', index: i, type, colour: TYPE_COLOURS[type], size: 0.75 + this.rand() * 0.4, shape: this.rand() });
       if (i < route.holds.length - 1) this.stops.push({ kind: 'rest', index: i });
     });
-    this.stops.forEach((s, i) => { s.x = i === 0 ? 0.5 : 0.28 + this.rand() * 0.44; s.y = i; });
+    this.stops.forEach((s, i) => { s.x = i === 0 ? 0.5 : 0.34 + this.rand() * 0.32; s.y = i; s.fx = this.rand(); s.fy = this.rand(); });
+    this.theme = themeFor(route);
+    this.backdrop = new Backdrop(this.theme, seedOf(route.id));
     this.top = Math.max(0.8, Math.max(...route.holds.map((h) => Math.max(h.from, h.to ?? h.from) + (h.wave || 0) + (h.type === 'sloper' ? HOLD_TYPES.sloper.drift : 0) + (h.type === 'dyno' ? 0.08 : 0))) + 0.2);
     this.cam = 0;
-    this.climber = { stop: 0, from: 0, k: 1, shake: 0, fall: 0, fallV: 0 };
+    this.climber = { stop: 0, from: 0, k: 1, shake: 0, cut: 0, fallen: false, fallY: 0, fallV: 0, fallX: 0, fallT: 0 };
+    this.force = 0;
+    this.shakeAmp = 0;
+    this.banner = null;
+    this.chalked = -1;
     this.particles = [];
     this.popups = [];
     this.flash = null;
@@ -71,21 +80,21 @@ export class Scene {
     const c = this.climber;
     if (e.type === 'hold' || e.type === 'rest') {
       const p = phaseAt(this.tl, run.t);
-      c.from = lerp(c.from, c.stop, ease(c.k));
+      c.from = c.k >= 0.5 ? c.stop : c.from;
       c.stop = this.stopIndex(p);
       c.k = 0;
       this.dust(c.stop, 14);
     }
     if (e.type === 'lock') this.flash = { colour: C.ok, a: 0.22, decay: 2.5 };
-    if (e.type === 'stick') { this.flash = { colour: TYPE_COLOURS.dyno, a: 0.35, decay: 2 }; this.dust(this.climber.stop, 30, true); }
-    if (e.type === 'slip') { c.shake = 1; this.flash = { colour: C.danger, a: 0.3, decay: 2 }; }
+    if (e.type === 'stick') { this.flash = { colour: TYPE_COLOURS.dyno, a: 0.35, decay: 2 }; this.dust(this.climber.stop, 30, true); this.shakeAmp = 1.4; }
+    if (e.type === 'slip') { c.shake = 1; this.flash = { colour: C.danger, a: 0.3, decay: 2 }; this.shakeAmp = 0.7; }
     if (e.type === 'holdDone') {
       const pct = Math.round(e.accuracy * 100);
       this.popups.push({ text: `${pct}%`, sub: e.accuracy >= 0.88 ? 'Clean' : e.accuracy >= 0.75 ? 'Solid' : e.accuracy >= 0.6 ? 'Scrappy' : 'Hanging on', colour: e.accuracy >= 0.75 ? C.amber : C.chalk, life: 1.8, age: 0 });
       this.dust(this.climber.stop, e.accuracy >= 0.88 ? 40 : 18);
     }
-    if (e.type === 'fell') { c.fall = 0.0001; c.fallV = 0; this.flash = { colour: C.danger, a: 0.5, decay: 1 }; }
-    if (e.type === 'top') { this.dust(this.climber.stop, 80, true); this.flash = { colour: C.amber, a: 0.35, decay: 1.2 }; }
+    if (e.type === 'fell') { c.fallen = true; c.fallV = 0; c.fallT = 0; this.flash = { colour: C.danger, a: 0.5, decay: 1 }; this.shakeAmp = 3; this.banner = { text: 'Off!', colour: C.danger, age: 0, life: 2.4 }; }
+    if (e.type === 'top') { this.dust(this.climber.stop, 80, true); this.flash = { colour: C.amber, a: 0.35, decay: 1.2 }; this.banner = { text: 'Topped out', colour: C.amber, sub: this.route.name.toUpperCase(), age: 0, life: 3 }; }
     if (e.type === 'newMax') this.popups.push({ text: 'New max', sub: 'Over 100 %', colour: C.glacier, life: 2.2, age: 0 });
   }
 
@@ -96,13 +105,35 @@ export class Scene {
     }
   }
 
-  update(dt, run, f) {
+  update(dt, run, f, L) {
     const c = this.climber;
+    this.force += (f - this.force) * (1 - Math.exp(-dt / 0.12));
     c.k = Math.min(1, c.k + dt / 0.9);
     c.shake = Math.max(0, c.shake - dt * 1.5);
-    if (!run.inBand && phaseAt(this.tl, run.t).kind === 'hold' && run.t - phaseAt(this.tl, run.t).start > TUNING.settle) c.shake = Math.max(c.shake, 0.6);
-    if (c.fall > 0) { c.fallV += dt * 9; c.fall = Math.min(2.2, c.fall + c.fallV * dt); if (c.fall >= 2.2) c.fallV = 0; }
-    const pos = lerp(c.from, c.stop, ease(c.k)) - c.fall;
+    const ph = phaseAt(this.tl, run.t);
+    const off = !run.inBand && ph.kind === 'hold' && !ph.hidden && ph.type !== 'dyno' && run.t - ph.start > TUNING.settle;
+    if (off) c.shake = Math.max(c.shake, 0.6);
+    // feet cut loose when grip runs low
+    c.cut += ((run.grip < 0.35 && ph.kind === 'hold') ? 1 : -1) * dt * 3;
+    c.cut = clamp(c.cut, 0, 1);
+    const sp = L ? this.spacing(L) : 100;
+    if (c.fallen) {
+      // a lead fall: drop, catch on the rope with a little stretch and bounce, then swing
+      c.fallT += dt;
+      const target = sp * 1.5;
+      c.fallV += ((target - c.fallY) * 60 - c.fallV * 5) * dt + (c.fallY < target * 0.6 ? 900 * dt : 0);
+      c.fallY += c.fallV * dt;
+      c.fallX = Math.sin(c.fallT * 3.2) * sp * 0.25 * Math.exp(-c.fallT * 0.8);
+    }
+    // chalk puff from the bag once per jug
+    if (ph.kind === 'rest' && c.k >= 1 && run.t - ph.start > 0.7 && this.chalked !== ph.index && this.pose) {
+      this.chalked = ph.index;
+      const hip = add(this.pose.hip, 0, this.pose.U * 1.4);
+      for (let i = 0; i < 22; i++) this.particles.push({ stop: 0, at: hip, dx: (this.rand() - 0.5) * 0.03, dy: (this.rand() - 0.5) * 0.02, vx: (this.rand() - 0.5) * 0.4, vy: -this.rand() * 0.5, life: 0.9 + this.rand() * 1.2, age: 0, size: 0.5 + this.rand() * 1.4 });
+    }
+    this.shakeAmp = Math.max(0, this.shakeAmp - dt * 4);
+    if (this.banner) { this.banner.age += dt; if (this.banner.age > this.banner.life) this.banner = null; }
+    const pos = lerp(c.from, c.stop, ease(c.k)) - c.fallY / sp;
     this.cam += (pos - this.cam) * (1 - Math.exp(-dt / 0.35));
     for (const p of this.particles) { p.age += dt; p.dx += p.vx * dt * 0.1; p.dy += p.vy * dt * 0.1; p.vy += dt * 0.6; }
     this.particles = this.particles.filter((p) => p.age < p.life);
@@ -137,105 +168,93 @@ export class Scene {
   }
 
   spacing(L) { return clamp(L.h * 0.24, 70, 220); }
+  unit(L) { return L.u * (L.landscape ? 1.15 : 1.45); } // the climber is bigger in portrait, where the wall is tall
   stopXY(L, i) {
     const s = this.stops[i];
     const sp = this.spacing(L);
-    const baseY = L.h * 0.38; // the climber's hands sit at this height on screen
+    const baseY = L.h * 0.36; // the climber's hands sit at this height on screen
     return { x: L.wall.x + L.wall.w * s.x, y: baseY - (i - this.cam) * sp };
   }
-
-  makeRock(L) {
-    const w = Math.ceil(L.wall.w), sp = this.spacing(L);
-    const hgt = Math.ceil(sp * (this.stops.length + 4) + L.h);
-    const cv = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(w, hgt) : Object.assign(document.createElement('canvas'), { width: w, height: hgt });
-    const g = cv.getContext('2d');
-    const r = rng(seedOf(this.route.id) + 11);
-    const grd = g.createLinearGradient(0, 0, w, 0);
-    grd.addColorStop(0, '#2b2724');
-    grd.addColorStop(0.5, '#3a342f');
-    grd.addColorStop(1, '#25221f');
-    g.fillStyle = grd;
-    g.fillRect(0, 0, w, hgt);
-    // facets: overlapping polygons with light from the top left
-    for (let i = 0; i < (w * hgt) / 2600; i++) {
-      const x = r() * w, y = r() * hgt, s = 20 + r() * 80;
-      g.beginPath();
-      const n = 5 + Math.floor(r() * 3);
-      for (let k = 0; k < n; k++) {
-        const a = (k / n) * Math.PI * 2 + r() * 0.5;
-        g.lineTo(x + Math.cos(a) * s * (0.6 + r() * 0.6), y + Math.sin(a) * s * (0.4 + r() * 0.5));
-      }
-      g.closePath();
-      g.fillStyle = C.rock[Math.floor(r() * C.rock.length)];
-      g.globalAlpha = 0.18 + r() * 0.25;
-      g.fill();
-      g.globalAlpha = 0.12;
-      g.strokeStyle = r() < 0.5 ? '#000' : '#6a6158';
-      g.lineWidth = 1;
-      g.stroke();
-    }
-    // cracks
-    g.globalAlpha = 0.5;
-    g.strokeStyle = '#141210';
-    for (let i = 0; i < hgt / 220; i++) {
-      let x = r() * w, y = r() * hgt;
-      g.lineWidth = 1 + r() * 2;
-      g.beginPath();
-      g.moveTo(x, y);
-      for (let k = 0; k < 8; k++) { x += (r() - 0.5) * 30; y += 10 + r() * 25; g.lineTo(x, y); }
-      g.stroke();
-    }
-    g.globalAlpha = 1;
-    this.rock = { cv, w, hgt, sp, h: L.h };
+  feetAt(L, i) {
+    const p = this.stopXY(L, i), U = this.unit(L), s = this.stops[i];
+    if (i === 0) { const fy = p.y + this.spacing(L) * 1.3; return [{ x: p.x - U * 3, y: fy - U * 1.2 }, { x: p.x + U * 3, y: fy - U * 1.2 }]; }
+    return [{ x: p.x - U * (4 + s.fx * 2), y: p.y + U * (21 + s.fy * 2) }, { x: p.x + U * (3.5 + s.fy * 2), y: p.y + U * (19.5 + s.fx * 2) }];
   }
 
   drawWall(g, L, run) {
     const { wall } = L;
-    if (!this.rock || this.rock.w !== Math.ceil(wall.w) || this.rock.h !== L.h) this.makeRock(L);
-    const sp = this.spacing(L);
+    const sp = this.spacing(L), U = this.unit(L);
+    const t = performance.now() / 1000;
+    const dpr = Math.min(2, (typeof window !== 'undefined' && window.devicePixelRatio) || 1);
+    const scroll = this.cam * sp;
     g.save();
     g.beginPath();
-    g.rect(wall.x, wall.y, wall.w, wall.h);
+    g.rect(0, 0, wall.w, L.h);
     g.clip();
-    // rock scrolls with the camera; the texture's bottom sits below the start ledge
-    const off = this.rock.hgt - L.h - sp * 2 + this.cam * sp;
-    g.drawImage(this.rock.cv, 0, clamp(off, 0, this.rock.hgt - L.h), wall.w, L.h, wall.x, 0, wall.w, L.h);
+    if (this.shakeAmp > 0.01) g.translate((Math.random() - 0.5) * this.shakeAmp * U, (Math.random() - 0.5) * this.shakeAmp * U);
+    this.backdrop.drawBack(g, wall.w, L.h, scroll, t, dpr);
 
-    // ground at the start ledge
-    const g0 = this.stopXY(L, 0);
-    const floorY = g0.y + sp * 1.25;
-    if (floorY < L.h) {
-      g.fillStyle = '#151311';
-      g.fillRect(wall.x, floorY, wall.w, L.h - floorY);
-      g.fillStyle = '#2a2622';
-      g.fillRect(wall.x, floorY, wall.w, L.u * 0.8);
+    // the cliff: painted once, tall enough for the whole route, scrolled with the camera
+    const topIdx = this.stops.length + 3, botIdx = -5;
+    const hgt = Math.ceil((topIdx - botIdx) * sp);
+    if (!this.rock || this.rock.w !== wall.w || this.rock.hgt !== hgt || this.rock.dpr !== dpr) {
+      this.rock = { w: wall.w, hgt, dpr, cv: paintCliff(this.theme, seedOf(this.route.id), wall.w, hgt, dpr) };
     }
+    const rockTop = this.stopXY(L, 0).y - topIdx * sp;
+    g.drawImage(this.rock.cv, 0, rockTop, wall.w, hgt);
 
-    // the route line: faint tape marks between holds
-    g.strokeStyle = 'rgba(241,238,232,0.08)';
-    g.lineWidth = L.u * 0.6;
-    g.setLineDash([L.u * 1.5, L.u * 2]);
-    g.beginPath();
-    this.stops.forEach((_, i) => { const p = this.stopXY(L, i); g.lineTo(p.x, p.y); });
-    g.stroke();
-    g.setLineDash([]);
+    // ground: scree, grass and a couple of boulders at the foot of the route
+    const floorY = this.stopXY(L, 0).y + sp * 1.3;
+    if (floorY < L.h + 10) this.drawGround(g, L, floorY, U);
 
-    // top anchor
+    // top anchor: two bolts and a chain
     const last = this.stopXY(L, this.stops.length - 1);
-    const anchor = { x: last.x, y: last.y - sp * 0.9 };
+    const anchor = { x: last.x + U * 2, y: last.y - sp * 0.85 };
     this.drawAnchor(g, L, anchor);
 
-    const here = this.climber.stop;
+    const c = this.climber;
+    const here = c.stop;
+    // footholds, then holds, then quickdraws
+    this.stops.forEach((s, i) => {
+      if (i === 0 || s.kind === 'start') return;
+      const p = this.stopXY(L, i);
+      if (p.y < -sp * 2 || p.y > L.h + sp * 2) return;
+      for (const f of this.feetAt(L, i)) {
+        g.fillStyle = this.theme.rock.dark;
+        g.beginPath(); g.ellipse(f.x, f.y + U * 0.5, U * 1.3, U * 0.55, 0, 0, Math.PI * 2); g.fill();
+        g.fillStyle = s.kind === 'hold' ? s.colour : '#8a8178';
+        g.globalAlpha = 0.7;
+        g.beginPath(); g.ellipse(f.x, f.y + U * 0.2, U * 1.1, U * 0.5, 0, Math.PI, Math.PI * 2); g.fill();
+        g.globalAlpha = 1;
+      }
+    });
     this.stops.forEach((s, i) => {
       const p = this.stopXY(L, i);
-      if (p.y < -sp || p.y > L.h + sp) return;
-      if (s.kind === 'start') return;
+      if (p.y < -sp || p.y > L.h + sp || s.kind === 'start') return;
       const state = i < here ? 'done' : i === here ? 'now' : 'next';
       if (s.kind === 'hold') this.drawHold(g, L, p, s, state, run);
       else this.drawJug(g, L, p, state);
     });
+    const draws = this.draws(L);
+    for (const d of draws) drawDraw(g, d, U * 0.9, d.clipped);
 
-    this.drawClimber(g, L, run, anchor);
+    // climber pose from the game state
+    const ph = phaseAt(this.tl, run.t);
+    const from = this.stopXY(L, c.from), to = this.stopXY(L, c.stop);
+    const fallY = c.fallY, fallX = c.fallX;
+    const pose = solvePose({
+      U, t, k: c.k, lead: c.stop % 2 ? 'r' : 'l',
+      from: add(from, fallX, fallY), to: add(to, fallX, fallY),
+      fromFeet: this.feetAt(L, c.from).map((q) => add(q, fallX, fallY)), toFeet: this.feetAt(L, c.stop).map((q) => add(q, fallX, fallY)),
+      f: this.force, pump: run.pump, resting: ph.kind !== 'hold', restAge: run.t - ph.start, restHand: ph.index % 2 ? 'l' : 'r',
+      cut: c.cut > 0.5, fall: c.fallen, shake: c.shake, sunLeft: this.theme.sun.x < 0.5,
+    });
+    this.pose = pose;
+    // rope: harness, down through every clipped draw, to the belayer below
+    const clipped = draws.filter((d) => d.clipped).sort((a, b) => a.y - b.y);
+    const rope = [add(pose.hip, 0, U * 0.2), ...clipped.map((d) => add(d, 0, U * 3.8)), { x: this.stopXY(L, 0).x - U * 6, y: floorY + sp * 3 }];
+    drawRope(g, rope, U);
+    drawClimber(g, pose);
 
     for (const pt of this.particles) {
       const p = this.stopXY(L, pt.stop);
@@ -243,43 +262,112 @@ export class Scene {
       g.globalAlpha = k * 0.85;
       g.fillStyle = pt.gold ? C.amber : C.chalk;
       g.beginPath();
-      g.arc(p.x + pt.dx * wall.w * 2, p.y + pt.dy * sp * 3, pt.size * L.u * (0.6 + k * 0.6), 0, Math.PI * 2);
+      const px = pt.at ? pt.at.x : p.x, py = pt.at ? pt.at.y : p.y;
+      g.arc(px + pt.dx * wall.w * 2, py + pt.dy * sp * 3, pt.size * L.u * (0.6 + k * 0.6), 0, Math.PI * 2);
       g.fill();
     }
     g.globalAlpha = 1;
 
+    this.backdrop.drawFront(g, wall.w, L.h, t, scroll);
     // vignette so the climber reads against the rock
-    const vg = g.createRadialGradient(wall.w / 2, L.h * 0.4, wall.w * 0.2, wall.w / 2, L.h * 0.45, Math.max(wall.w, L.h) * 0.8);
-    vg.addColorStop(0, 'rgba(18,19,21,0)');
-    vg.addColorStop(1, 'rgba(18,19,21,0.85)');
+    const vg = g.createRadialGradient(wall.w / 2, L.h * 0.42, Math.min(wall.w, L.h) * 0.35, wall.w / 2, L.h * 0.45, Math.max(wall.w, L.h) * 0.85);
+    vg.addColorStop(0, 'rgba(10,10,14,0)');
+    vg.addColorStop(1, 'rgba(10,10,14,0.7)');
     g.fillStyle = vg;
-    g.fillRect(wall.x, 0, wall.w, L.h);
+    g.fillRect(0, 0, wall.w, L.h);
+    this.drawBanner(g, L);
     g.restore();
 
     this.drawMeters(g, L, run);
     this.drawPopups(g, L);
   }
 
-  drawAnchor(g, L, a) {
-    g.fillStyle = '#9aa0a6';
+  /** Bolts beside every other hold; clipped once the climber's hands are past them. */
+  draws(L) {
+    const U = this.unit(L), c = this.climber;
+    const out = [];
+    this.stops.forEach((s, i) => {
+      if (s.kind !== 'hold' || s.index % 2) return;
+      const p = this.stopXY(L, i);
+      const side = s.x > 0.5 ? -1 : 1;
+      out.push({ x: p.x + side * U * 5.5, y: p.y + U * 2.5, clipped: c.stop > i || (c.stop === i && c.k > 0.8) });
+    });
+    return out;
+  }
+
+  drawGround(g, L, y, U) {
+    const w = L.wall.w;
+    const [a, b] = this.theme.ground;
+    const grad = g.createLinearGradient(0, y - U * 3, 0, y + L.h);
+    grad.addColorStop(0, b);
+    grad.addColorStop(1, a);
+    g.fillStyle = grad;
     g.beginPath();
-    g.arc(a.x, a.y, L.u * 1.4, 0, Math.PI * 2);
+    g.moveTo(0, y + U * 2);
+    for (let x = 0; x <= w; x += w / 16) g.lineTo(x, y + Math.sin(x * 0.07 + 1) * U * 1.2 - (x / w > 0.6 ? U * 2 : 0));
+    g.lineTo(w, L.h + 400);
+    g.lineTo(0, L.h + 400);
+    g.closePath();
     g.fill();
+    // boulders
+    g.fillStyle = this.theme.rock.dark;
+    [[0.12, 5], [0.82, 7], [0.9, 4]].forEach(([fx, s]) => { g.beginPath(); g.ellipse(w * fx, y + U * 1.5, U * s, U * s * 0.55, 0, Math.PI, Math.PI * 2); g.fill(); });
+    // grass tufts
+    g.strokeStyle = this.theme.rock.moss;
+    g.lineWidth = 1.5;
+    const r = rng(5);
+    for (let i = 0; i < w / 14; i++) {
+      const x = r() * w, h = U * (0.8 + r() * 1.6), lean = (r() - 0.5) * U;
+      g.beginPath(); g.moveTo(x, y + U); g.quadraticCurveTo(x + lean * 0.3, y + U - h * 0.6, x + lean, y + U - h); g.stroke();
+    }
+  }
+
+  drawAnchor(g, L, a) {
+    const U = this.unit(L);
+    g.fillStyle = '#9aa0a6';
+    [[-1.6, 0], [1.6, 0.4]].forEach(([dx, dy]) => { g.beginPath(); g.arc(a.x + dx * U, a.y + dy * U, U * 0.7, 0, Math.PI * 2); g.fill(); });
     g.strokeStyle = '#c8ccd0';
-    g.lineWidth = L.u * 0.6;
-    g.beginPath();
-    g.arc(a.x, a.y + L.u * 2.2, L.u * 1.4, 0, Math.PI * 2);
-    g.stroke();
+    g.lineWidth = U * 0.35;
+    g.beginPath(); g.moveTo(a.x - 1.6 * U, a.y); g.lineTo(a.x, a.y + U * 2.4); g.lineTo(a.x + 1.6 * U, a.y + 0.4 * U); g.stroke();
+    g.beginPath(); g.arc(a.x, a.y + U * 3.1, U * 0.75, 0, Math.PI * 2); g.stroke();
+  }
+
+  drawBanner(g, L) {
+    const b = this.banner;
+    if (!b) return;
+    const k = clamp(b.age / 0.5, 0, 1);
+    const fade = b.age > b.life - 0.6 ? clamp((b.life - b.age) / 0.6, 0, 1) : 1;
+    g.save();
+    g.globalAlpha = fade;
+    g.textAlign = 'center';
+    const size = L.u * 13 * (1.4 - 0.4 * ease(k));
+    g.font = `700 ${size}px 'Barlow Condensed', sans-serif`;
+    g.fillStyle = 'rgba(0,0,0,0.45)';
+    g.fillText(b.text, L.wall.w / 2 + 3, L.h * 0.2 + 4);
+    g.fillStyle = b.colour;
+    g.fillText(b.text, L.wall.w / 2, L.h * 0.2);
+    if (b.sub) {
+      g.font = `600 ${L.u * 4.5}px 'Barlow Condensed', sans-serif`;
+      g.fillStyle = C.chalk;
+      g.fillText(b.sub, L.wall.w / 2, L.h * 0.2 + L.u * 7);
+    }
+    g.restore();
   }
 
   drawHold(g, L, p, s, state, run) {
-    const r = L.u * 3.4 * s.size;
+    const r = this.unit(L) * 2.8 * s.size;
     g.save();
     g.translate(p.x, p.y);
     if (state === 'now') {
       const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 260);
       g.shadowColor = run.inBand ? C.ok : C.amber;
       g.shadowBlur = L.u * (3 + pulse * 3);
+    } else {
+      // a contact shadow on the rock, away from the light
+      g.shadowColor = 'rgba(0,0,0,0.55)';
+      g.shadowBlur = L.u * 1.2;
+      g.shadowOffsetX = (this.theme.sun.x < 0.5 ? 1 : -1) * L.u * 0.7;
+      g.shadowOffsetY = L.u * 0.8;
     }
     g.fillStyle = state === 'done' ? '#77706a' : s.colour;
     g.globalAlpha = state === 'next' ? 0.75 : 1;
@@ -331,7 +419,7 @@ export class Scene {
   }
 
   drawJug(g, L, p, state) {
-    const r = L.u * 4.2;
+    const r = this.unit(L) * 3.5;
     g.save();
     g.translate(p.x, p.y);
     g.fillStyle = state === 'done' ? '#5a554f' : '#8a8178';
@@ -346,86 +434,6 @@ export class Scene {
     g.ellipse(0, r * 0.15, r * 1.0, r * 0.22, 0, 0, Math.PI * 2);
     g.fill();
     g.restore();
-  }
-
-  drawClimber(g, L, run, anchor) {
-    const c = this.climber;
-    const k = ease(c.k);
-    const a = this.stopXY(L, Math.floor(lerp(c.from, c.stop, 0)));
-    const b = this.stopXY(L, c.stop);
-    const from = this.stopXY(L, c.from);
-    const sp = this.spacing(L);
-    const hx = lerp(from.x, b.x, k);
-    const hy = lerp(from.y, b.y, k) + c.fall * sp - L.u * 0.8; // hands sit on top of the hold
-    void a;
-    const t = performance.now() / 1000;
-    const shake = c.shake * L.u * 0.8 * Math.sin(t * 40);
-    const U = L.u * 1.15;
-    const phase = phaseAt(this.tl, run.t);
-    const resting = phase.kind !== 'hold';
-    const reach = c.k < 1 ? Math.sin(c.k * Math.PI) : 0; // mid-move the body swings in
-    const pump = run.pump;
-    // body hangs below the hands
-    const hands = { x: hx + shake, y: hy };
-    const shoulder = { x: hands.x - U * 1.2 * reach, y: hands.y + U * 8 };
-    const hip = { x: shoulder.x + U * (1.5 + reach), y: shoulder.y + U * 9.5 };
-    const footY = hip.y + U * 8.5;
-    const cut = c.fall > 0 || (run.grip < 0.35 && !resting);
-    const swing = cut ? Math.sin(t * 6) * U * 3 : 0;
-    const footL = { x: hip.x - U * 4 + swing, y: cut ? footY + U * 2 : footY - U * 1.5 };
-    const footR = { x: hip.x + U * 4 + swing * 0.7, y: cut ? footY + U * 1 : footY - U * 3 };
-
-    // rope: from the harness up to the anchor
-    g.strokeStyle = '#e94f37';
-    g.lineWidth = Math.max(2, U * 0.45);
-    g.beginPath();
-    g.moveTo(hip.x, hip.y);
-    g.quadraticCurveTo(hip.x + U * 6, (hip.y + anchor.y) / 2, anchor.x, anchor.y + L.u * 2.2);
-    g.stroke();
-
-    const limb = (p1, p2, p3, colour, w) => {
-      g.strokeStyle = colour;
-      g.lineWidth = w;
-      g.lineCap = 'round';
-      g.lineJoin = 'round';
-      g.beginPath();
-      g.moveTo(p1.x, p1.y);
-      g.quadraticCurveTo(p2.x, p2.y, p3.x, p3.y);
-      g.stroke();
-    };
-    const skin = '#e8c4a0';
-    const forearm = `rgb(${232}, ${Math.round(196 - pump * 90)}, ${Math.round(160 - pump * 90)})`;
-    // legs
-    limb(hip, { x: hip.x - U * 3.5, y: hip.y + U * 3 }, footL, '#2c3e66', U * 2.1);
-    limb(hip, { x: hip.x + U * 3.8, y: hip.y + U * 2 }, footR, '#2c3e66', U * 2.1);
-    g.fillStyle = '#1b1b1b';
-    [footL, footR].forEach((f) => { g.beginPath(); g.ellipse(f.x, f.y, U * 1.4, U * 0.8, 0, 0, Math.PI * 2); g.fill(); });
-    // torso
-    limb(shoulder, { x: (shoulder.x + hip.x) / 2 + U * 0.8, y: (shoulder.y + hip.y) / 2 }, hip, C.amber, U * 3.6);
-    // harness
-    g.fillStyle = '#222';
-    g.fillRect(hip.x - U * 1.9, hip.y - U * 0.9, U * 3.8, U * 1.5);
-    // arms: both on the hold, or one shaking out on a jug
-    const lHand = { x: hands.x - U * 1.4, y: hands.y };
-    const rHand = resting && c.k >= 1 ? { x: shoulder.x + U * 3 + Math.sin(t * 9) * U * 1.2, y: shoulder.y + U * 7 } : { x: hands.x + U * 1.4, y: hands.y };
-    limb(shoulder, { x: shoulder.x - U * 2.2, y: shoulder.y - U * 4 }, lHand, forearm, U * 1.6);
-    limb(shoulder, { x: shoulder.x + U * 2.2, y: shoulder.y - (rHand.y < shoulder.y ? U * 4 : -U * 2) }, rHand, forearm, U * 1.6);
-    g.fillStyle = skin;
-    [lHand, rHand].forEach((h) => { g.beginPath(); g.arc(h.x, h.y, U * 0.95, 0, Math.PI * 2); g.fill(); });
-    // head, looking up at the hold
-    g.fillStyle = skin;
-    g.beginPath();
-    g.arc(shoulder.x - U * 0.3, shoulder.y - U * 2.3, U * 2.1, 0, Math.PI * 2);
-    g.fill();
-    g.fillStyle = '#3b2a1e';
-    g.beginPath();
-    g.arc(shoulder.x - U * 0.1, shoulder.y - U * 2.1, U * 2.15, Math.PI * 0.05, Math.PI * 1.15);
-    g.fill();
-    // chalk bag
-    g.fillStyle = '#d8d2c6';
-    g.beginPath();
-    g.arc(hip.x - U * 2.2, hip.y + U * 1.2, U * 1.1, 0, Math.PI * 2);
-    g.fill();
   }
 
   drawMeters(g, L, run) {
@@ -451,7 +459,7 @@ export class Scene {
   drawPopups(g, L) {
     for (const p of this.popups) {
       const k = p.age / p.life;
-      const y = L.h * 0.62 - k * L.u * 8;
+      const y = L.h * 0.86 - k * L.u * 8; // below the climber, so it never covers them
       g.globalAlpha = k < 0.15 ? k / 0.15 : 1 - Math.max(0, (k - 0.6) / 0.4);
       g.textAlign = 'center';
       g.fillStyle = p.colour;

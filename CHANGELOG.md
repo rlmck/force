@@ -2,6 +2,13 @@
 
 `APP_VERSION` (core.js) and `package.json` follow the release. `VERSION` in `site/sw.js` gets a `-n` suffix that is bumped on every deploy.
 
+## 1.9.0 (sw `force-1.9.0-1`)
+
+- Force Routes looks the part. Each crag has its own scenery: a sky, layered ridges with fog, sun rays, birds and drifting motes. The Quarry is warm evening sandstone, Slate Gully is cold blue dusk, and the weekly route is granite at night. The cliff is painted with facets, bedding, cracks, lichen and light from the sun's side.
+- The climber is a rigged figure seen from behind. Hands move one at a time between holds, feet follow onto footholds, arms bend as you pull harder, pumped forearms redden and tremble, and on a jug one hand chalks up and then shakes out. Feet cut loose when grip runs low. A fall is a lead fall onto the last clipped quickdraw, with stretch, bounce and swing.
+- There's a camera shake on slips, dynos and falls, a slow-motion "Topped out" banner, and quickdraws that clip as you pass them.
+- Portrait is the main layout. The wall gets 56 % of the screen.
+
 ## 1.8.0 (sw `force-1.8.0-1`)
 
 - Force Routes has **hold types**: crimp (a narrow band), sloper (a wide band that wanders), blind (the line and your trace vanish after 2 s, so you hold by feel), dyno (burst to a mark and stick it for half a second) and match (repeat what you held on an earlier hold, from memory). Blind and match holds don't drain grip or sound the out-of-band pulse, because that would give the answer away. A new crag, **Slate Gully**, brings them in one route at a time and opens with a star on The Crux.
