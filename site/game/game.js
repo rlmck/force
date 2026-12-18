@@ -132,7 +132,7 @@ function ensurePortland() {
   if (!webglOK() || params.get('2d') === '1') { portland = false; return; }
   portland = new PortlandView(PORTLAND.map((c) => ({ ...c })));
   portland.onPick = (id) => { sfx.unlock(); screen.crag = id; sfx.play('ui'); render(); };
-  portland.load().then(render).catch((e) => { console.warn('Portland 3D', e); portland.hide(); portland = false; render(); });
+  portland.loading = portland.load().then(render).catch((e) => { console.warn('Portland 3D', e); portland.hide(); portland = false; render(); });
 }
 
 function weeklyPill(s, canClimb) {
@@ -346,7 +346,7 @@ function startClimb(id) {
   sfx.startAmbience(Object.keys(THEMES).find((k) => THEMES[k] === th));
   // the 3D climb, or the 2D scene where WebGL isn't available (or ?2d=1 for comparison)
   lastScene?.dispose?.();
-  const scene = webglOK() && params.get('2d') !== '1' ? new World(route, run) : new Scene(route, run);
+  const scene = webglOK() && params.get('2d') !== '1' ? new World(route, run, { cliff: params.get('flat') !== '1' && portland?.ready ? portland.cliff(route.id) : null }) : new Scene(route, run);
   lastScene = scene;
   climb = { route, run, scene, handsOffUntil: now() + 1.5, zeroed: false, samples: [], lastT: null, f: 0, lastTick: null };
   go('climb');
@@ -527,5 +527,6 @@ if (input.mode === 'none' && support.ok) source.resume().then((ok) => { if (ok) 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('../sw.js').catch(() => {});
 render();
 requestAnimationFrame(frame);
-if (params.get('route') && input.mode === 'demo') startClimb(params.get('route'));
+// a deep-linked climb waits for the island, so a Portland route is played on its real cliff
+if (params.get('route') && input.mode === 'demo') Promise.resolve(portland?.loading).then(() => startClimb(params.get('route')));
 window.game = { input, save, source, duration };

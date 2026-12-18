@@ -3,6 +3,7 @@
 // island past the crags; tap a crag and it flies in and holds on that cliff.
 import * as THREE from './vendor/three.module.min.js';
 import { renderer } from './world3d.js';
+import { rockMaterial, CLIP } from './rock.js';
 import { LANDMARKS } from './crags.js';
 
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
@@ -22,42 +23,6 @@ async function pixels(url) {
 
 // Terrain with a top-down colour map; steep faces get Portland stone (bedding, streaks, lichen)
 // from world position instead, since a top-down picture stretches down a wall.
-function rockMaterial(map) {
-  const mat = new THREE.MeshStandardMaterial({ map, roughness: 0.93, metalness: 0 });
-  mat.onBeforeCompile = (sh) => {
-    sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos; varying vec3 vWNorm;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vWNorm = normalize(mat3(modelMatrix) * objectNormal);');
-    sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', `#include <common>
-        varying vec3 vWPos; varying vec3 vWNorm;
-        float h21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-        float vn(vec2 p) { vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
-          return mix(mix(h21(i), h21(i + vec2(1, 0)), u.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), u.x), u.y); }`)
-      .replace('#include <map_fragment>', `#include <map_fragment>
-        // vertical faces get bedding and vertical streaks from world position, since the
-        // colour texture is a top-down bake and stretches down a wall
-        float wall = 1.0 - smoothstep(0.35, 0.7, vWNorm.y);
-        vec2 fp = vec2(vWPos.x + vWPos.z * 0.7, vWPos.y);
-        // Portland stone beds: layers 0.6 to 2 m thick, each its own shade, with a dark seam between
-        float wob = vn(fp * vec2(0.06, 0.0)) * 1.6 + vn(fp * vec2(0.4, 0.0)) * 0.25;
-        float ly = (vWPos.y + wob) / (1.1 + 0.9 * vn(vec2(fp.x * 0.01, 2.0)));
-        float layer = floor(ly), f = fract(ly);
-        float tone = h21(vec2(layer, 3.7));
-        float seam = 1.0 - smoothstep(0.0, 0.07, f) * smoothstep(1.0, 0.93, f);
-        // rain streaks of grey weathering down the face, and blotchy patina
-        float streak = smoothstep(0.35, 0.75, vn(vec2(fp.x * 0.45, fp.y * 0.03 + vn(fp * 0.15) * 0.6)));
-        float blotch = vn(fp * 0.35) * 0.6 + vn(fp * 1.1) * 0.4;
-        float grain = vn(fp * 2.5) * 0.5 + vn(fp * 9.0) * 0.5;
-        vec3 stone = mix(vec3(0.86, 0.82, 0.74), vec3(0.70, 0.69, 0.66), tone) * (0.86 + 0.18 * grain);
-        stone *= (1.0 - 0.16 * seam * smoothstep(0.3, 0.7, vn(fp * vec2(0.25, 1.0)))) * (0.7 + 0.5 * blotch);
-        stone = mix(stone, vec3(0.36, 0.36, 0.35), streak * 0.62);
-        stone = mix(stone, vec3(0.78, 0.55, 0.26), smoothstep(0.82, 0.95, vn(fp * 1.3 + 7.0)) * 0.35); // lichen
-        diffuseColor.rgb = mix(diffuseColor.rgb, stone, wall * 0.9);`);
-  };
-  return mat;
-}
-
 // Water: small waves in the normal from world position and time, so the sun glints and the sky
 // reflection breaks up, and a pale band of surf where the sea meets the rock (from the terrain
 // height under the water, sampled in the vertex colour's alpha would be nicer; here it's depth).
@@ -297,7 +262,7 @@ export class PortlandView {
       const map = loader.load(base + `patch-${p.id}.jpg`);
       map.colorSpace = THREE.SRGBColorSpace;
       map.anisotropy = 4;
-      const mat = rockMaterial(map);
+      const mat = rockMaterial({ map, bump: 1 });
       const mesh = new THREE.Mesh(geo, mat);
       mesh.castShadow = mesh.receiveShadow = true;
       mesh.userData = { full, half, centre: new THREE.Vector3((p.x0 + p.x1) / 2, 30, (p.z0 + p.z1) / 2) };
@@ -310,17 +275,18 @@ export class PortlandView {
   // when first needed, leaving holes under the 1 m patches, plus a skirt round the edge that hides
   // cracks where neighbours are at different detail.
   buildTiles(base) {
-    const loader = new THREE.TextureLoader();
+    const loader = this.loader = new THREE.TextureLoader();
+    this.base = base;
     this.tileMeshes = [];
     for (const t of this.tiles) {
       const map = loader.load(base + `t/${t.id}.jpg`);
       map.colorSpace = THREE.SRGBColorSpace;
       map.anisotropy = 4;
       const coarse = this.tileGeometry(t, 4);
-      const mesh = new THREE.Mesh(coarse.geo, rockMaterial(map));
+      const mesh = new THREE.Mesh(coarse.geo, rockMaterial({ map, bump: 1 }));
       mesh.castShadow = mesh.receiveShadow = true;
       const [ax, bx, cx] = t.ax, [az, bz, cz] = t.az, c = t.n / 2;
-      mesh.userData = { t, coarse, fine: null, centre: new THREE.Vector3(ax + bx * c + cx * c, 20, az + bz * c + cz * c), key: '' };
+      mesh.userData = { t, coarse, fine: null, loTex: map, hiTex: null, centre: new THREE.Vector3(ax + bx * c + cx * c, 20, az + bz * c + cz * c), key: '' };
       this.scene.add(mesh);
       this.tileMeshes.push(mesh);
     }
@@ -398,8 +364,16 @@ export class PortlandView {
       // distance to the nearest edge of the 1 km square, roughly; the 2 m mesh is made when the
       // camera comes within about 1 km, and dropped again (to save memory) once it's well away
       const u = m.userData, d = Math.max(0, cam.position.distanceTo(u.centre) - 650);
-      if (d < 900 && !u.fine) u.fine = this.tileGeometry(u.t, 1);
-      if (d > 2000 && u.fine) { u.fine.geo.dispose(); u.fine = null; }
+      if (d < 900 && !u.fine) {
+        u.fine = this.tileGeometry(u.t, 1);
+        // the 50 cm photo for tiles close by, swapped in once it has loaded
+        if (u.t.hi) u.hiTex = this.loader.load(this.base + `t/${u.t.id}-hi.jpg`, (tex) => { if (u.hiTex === tex) { m.material.map = tex; m.material.needsUpdate = true; } });
+        if (u.hiTex) { u.hiTex.colorSpace = THREE.SRGBColorSpace; u.hiTex.anisotropy = 4; }
+      }
+      if (d > 2000 && u.fine) {
+        u.fine.geo.dispose(); u.fine = null;
+        if (u.hiTex) { m.material.map = u.loTex; m.material.needsUpdate = true; u.hiTex.dispose(); u.hiTex = null; }
+      }
       const [g, S] = u.fine && d < 1200 ? [u.fine, d < 350 ? 1 : 2] : [u.coarse, d < 3000 ? 1 : 2];
       const key = `${g === u.fine}${S}`;
       if (key !== u.key) { u.key = key; g.geo.setIndex(g.index(S)); m.geometry = g.geo; }
@@ -514,43 +488,61 @@ export class PortlandView {
   // in guidebook order, left to right as you face the rock. Each gets a line from foot to top.
   placeRoutes() {
     const slopeAt = (x, z) => Math.hypot(this.hAt(x + 1.5, z) - this.hAt(x - 1.5, z), this.hAt(x, z + 1.5) - this.hAt(x, z - 1.5)) / 3;
-    const face = (x0, z0, R) => {
+    const normalAt = (x, z) => {
+      const gx = this.hAt(x + 3, z) - this.hAt(x - 3, z), gz = this.hAt(x, z + 3) - this.hAt(x, z - 3), l = Math.hypot(gx, gz) || 1;
+      return { x: -gx / l, z: -gz / l }; // downhill: out of the rock
+    };
+    // the band of steep ground through a point: walk out to its foot and in to its top
+    const band = (x, z) => {
+      if (this.hAt(x, z) < 1 || slopeAt(x, z) < 0.9) return null;
+      const n = normalAt(x, z);
+      let fx = x, fz = z, tx = x, tz = z;
+      // steep in this direction only, so a boulder's crest (the ground drops away behind) ends it
+      const rise = (x1, z1, s) => this.hAt(x1 - n.x * s, z1 - n.z * s) - this.hAt(x1, z1);
+      for (let k = 0; k < 80 && rise(fx, fz, -0.5) < -0.4; k++) { fx += n.x * 0.5; fz += n.z * 0.5; }
+      for (let k = 0; k < 120 && rise(tx, tz, 0.5) > 0.4; k++) { tx -= n.x * 0.5; tz -= n.z * 0.5; }
+      return { fx, fz, tx, tz, n, h: this.hAt(tx, tz) - this.hAt(fx, fz) };
+    };
+    // the crag: the tallest band of cliff near the guidebook spot, not just the steepest metre
+    // (that can be a sea-cliff ledge or a boulder in the undercliff)
+    const crag = (x0, z0, R) => {
       let best = null;
-      for (let dz = -R; dz <= R; dz += 2) for (let dx = -R; dx <= R; dx += 2) {
-        const x = x0 + dx, z = z0 + dz, h = this.hAt(x, z);
-        if (h < 2) continue;
-        const s = slopeAt(x, z) - Math.hypot(dx, dz) / (R * 3);
-        if (!best || s > best.s) best = { x, z, h, s };
+      for (let dz = -R; dz <= R; dz += 3) for (let dx = -R; dx <= R; dx += 3) {
+        const b = band(x0 + dx, z0 + dz);
+        if (!b) continue;
+        const s = b.h - Math.hypot(dx, dz) / R * 6;
+        if (!best || s > best.s) best = { ...b, x: x0 + dx, z: z0 + dz, s };
       }
-      const gx = this.hAt(best.x + 3, best.z) - this.hAt(best.x - 3, best.z), gz = this.hAt(best.x, best.z + 3) - this.hAt(best.x, best.z - 3);
-      const l = Math.hypot(gx, gz) || 1;
-      return { ...best, n: { x: -gx / l, z: -gz / l } };
+      return best;
     };
     for (const c of this.crags) {
       for (const sec of c.sectors || []) {
         const p = this.xz(sec.lat, sec.lon);
-        const f = face(p.x, p.z, sec.spot ? 14 : 50);
+        // guidebook spots are rough, and often given at the path down: look a good way round
+        const f = crag(p.x, p.z, sec.spot ? 15 : 100);
+        if (!f) continue;
         const side = { x: f.n.z, z: -f.n.x }; // left to right as you face the rock
         const rs = c.routes.filter((r) => r.sector === sec.id);
         rs.forEach((r, k) => {
           const off = sec.spot ? (k - (rs.length - 1) / 2) * 3 : (k - (rs.length - 1) / 2) * 9;
-          let x = f.x + side.x * off, z = f.z + side.z * off;
-          // slide in and out from the sea to the steepest point at this spot
-          let bx = x, bz = z, bs = -1;
-          for (let d = -20; d <= 20; d += 1) { const s = slopeAt(x + f.n.x * d, z + f.n.z * d); if (s > bs) { bs = s; bx = x + f.n.x * d; bz = z + f.n.z * d; } }
-          // walk down to the foot of the steep ground, then up to the top
-          let fx = bx, fz = bz, tx = bx, tz = bz;
-          for (let k2 = 0; k2 < 60 && slopeAt(fx, fz) > 0.7; k2++) { fx += f.n.x; fz += f.n.z; }
-          for (let k2 = 0; k2 < 80 && slopeAt(tx, tz) > 0.5; k2++) { tx -= f.n.x; tz -= f.n.z; }
+          const x = f.x + side.x * off, z = f.z + side.z * off;
+          // in and out from the sea to the tallest bit of cliff at this spot along the crag
+          let b = null;
+          for (let d = -24; d <= 24; d += 1) {
+            const c2 = band(x + f.n.x * d, z + f.n.z * d);
+            if (c2 && (!b || c2.h - Math.abs(d) * 0.05 > b.h - Math.abs(b.d) * 0.05)) b = { ...c2, d };
+          }
+          if (!b) b = band(f.x, f.z);
+          const { fx, fz, tx, tz } = b;
           const pts = [];
           const len = Math.hypot(tx - fx, tz - fz), n = Math.max(2, Math.ceil(len / 0.5));
           for (let i = 0; i <= n; i++) {
             const q = i / n, x2 = fx + (tx - fx) * q, z2 = fz + (tz - fz) * q;
-            pts.push(new THREE.Vector3(x2 + f.n.x * 0.9, this.hAt(x2, z2) + 0.4, z2 + f.n.z * 0.9));
+            pts.push(new THREE.Vector3(x2 + b.n.x * 0.9, this.hAt(x2, z2) + 0.4, z2 + b.n.z * 0.9));
           }
           // a line drawn straight up the rock: keep it climbing, never stepping back down
           for (let i = 1; i < pts.length; i++) pts[i].y = Math.max(pts[i].y, pts[i - 1].y);
-          r.topo = { pts, n: f.n, foot: pts[0], top: pts[pts.length - 1] };
+          r.topo = { pts, n: b.n, foot: pts[0], top: pts[pts.length - 1] };
         });
       }
     }
@@ -623,6 +615,8 @@ export class PortlandView {
     if (!this.ready) return;
     const { r, canvas } = this.gl;
     canvas.hidden = false;
+    this.sun.castShadow = true;
+    if (this.topoLine) this.topoLine.visible = true;
     canvas.classList.remove('behind');
     const dpr = Math.min(1.5, window.devicePixelRatio || 1);
     if (r.getPixelRatio() !== dpr) r.setPixelRatio(dpr);
@@ -689,32 +683,150 @@ export class PortlandView {
   }
 
   // Each card's window is a hole in the page: render that crag's flyby into the same canvas there
+  // Each card's window is a hole in the page. Its crag's flyby is rendered into a small texture,
+  // one card per frame in turn (so a card updates every few frames: plenty for a slow orbit), and
+  // every visible card's texture is drawn into its hole each frame, which is cheap.
   renderCards(w, h) {
     if (!this.cards?.length) return;
-    const r = this.gl.r;
+    const r = this.gl.r, dpr = r.getPixelRatio();
     const cam = this.cardCam || (this.cardCam = new THREE.PerspectiveCamera(48, 1.5, 5, 40000));
-    r.setScissorTest(true);
-    r.shadowMap.autoUpdate = false; // reuse the main view's shadows: cheap, and the cards are small
+    this.cardRT = this.cardRT || {};
+    if (!this.blit) {
+      this.blit = { scene: new THREE.Scene(), cam: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), quad: new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial({ depthTest: false, depthWrite: false })) };
+      this.blit.scene.add(this.blit.quad);
+    }
+    const vis = [];
     for (const { id, el } of this.cards) {
       if (!el.isConnected) continue;
       const b = el.getBoundingClientRect();
       if (b.width < 8 || b.right < 0 || b.left > w || b.bottom < 0 || b.top > h) continue;
       const c = this.crags.find((x) => x.id === id);
-      if (!c?.view) continue;
+      if (c?.view) vis.push({ c, b });
+    }
+    if (!vis.length) return;
+    r.shadowMap.autoUpdate = false; // reuse the main view's shadows
+    this.cardTurn = ((this.cardTurn || 0) + 1) % vis.length;
+    vis.forEach(({ c, b }, k) => {
+      const tw = Math.round(b.width * dpr), th = Math.round(b.height * dpr);
+      let rt = this.cardRT[c.id];
+      const fresh = !rt || rt.width !== tw || rt.height !== th;
+      if (fresh) {
+        rt?.dispose();
+        rt = this.cardRT[c.id] = new THREE.WebGLRenderTarget(tw, th, { type: THREE.HalfFloatType });
+        rt.mat = new THREE.MeshBasicMaterial({ map: rt.texture, depthTest: false, depthWrite: false });
+      }
+      if (k !== this.cardTurn && !fresh) return;
       this.orbit(c, this.t + 7, 340, 130, cam.position);
       cam.aspect = b.width / b.height;
       cam.updateProjectionMatrix();
       cam.lookAt(c.view.face);
       this.sky.position.copy(cam.position);
+      r.setRenderTarget(rt);
+      r.render(this.scene, cam);
+    });
+    r.setRenderTarget(null);
+    r.shadowMap.autoUpdate = true;
+    this.sky.position.copy(this.camPos);
+    r.setScissorTest(true);
+    r.autoClear = false;
+    for (const { c, b } of vis) {
       const x = Math.round(b.left), y = Math.round(h - b.bottom), cw = Math.round(b.width), ch = Math.round(b.height);
       r.setViewport(x, y, cw, ch);
       r.setScissor(x, y, cw, ch);
-      r.render(this.scene, cam);
+      this.blit.quad.material = this.cardRT[c.id].mat;
+      r.render(this.blit.scene, this.blit.cam);
     }
+    r.autoClear = true;
     r.setScissorTest(false);
-    r.shadowMap.autoUpdate = true;
     r.setViewport(0, 0, w, h);
-    this.sky.position.copy(this.camPos);
+  }
+
+  /**
+   * The real cliff behind a climb: a frame at the foot of the route (x along the rock left to right,
+   * y up, z out of it, metres) and the depth of the rock in that frame from the LIDAR, so the climb
+   * can be played on the actual face. null when the route isn't on the map.
+   */
+  cliff(routeId) {
+    const r = this.ready && this.crags.flatMap((c) => c.routes).find((x) => x.id === routeId);
+    if (!r?.topo) return null;
+    const { foot, top } = r.topo;
+    let n = new THREE.Vector3(r.topo.n.x, 0, r.topo.n.z).normalize();
+    const o = new THREE.Vector3(foot.x - n.x * 0.9, foot.y - 0.4, foot.z - n.z * 0.9);
+    const H = Math.min(top.y - 0.4 - o.y, 60);
+    if (!(H >= 6)) return null;
+    const S = 0.5, X = 14, nxs = (2 * X) / S + 1, y0 = -3, nys = Math.ceil((H + 6 - y0) / S) + 1;
+    const grid = (n) => {
+      const u = new THREE.Vector3(n.z, 0, -n.x), d = new Float32Array(nxs * nys);
+      for (let j = 0; j < nys; j++) for (let i = 0; i < nxs; i++) {
+        const lx = -X + i * S, y = o.y + y0 + j * S, bx = o.x + u.x * lx, bz = o.z + u.z * lx;
+        // march in from the air towards the rock until the ground is above this height
+        let prev = null, hit = -30;
+        for (let w = 8; w >= -30; w -= 0.25) {
+          const g = this.hAt(bx + n.x * w, bz + n.z * w) - y;
+          if (g >= 0) { hit = prev === null ? 2 : w + 0.25 * (prev / (prev - g)); break; }
+          prev = g;
+        }
+        d[j * nxs + i] = Math.min(hit, 2);
+      }
+      // LIDAR at 1 m is lumpy at arm's length: soften it (the climb adds its own fine detail)
+      const blur = () => {
+        const c = d.slice();
+        for (let j = 1; j < nys - 1; j++) for (let i = 1; i < nxs - 1; i++) {
+          let v = 0;
+          for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) v += c[(j + b) * nxs + i + a];
+          d[j * nxs + i] = v / 9;
+        }
+      };
+      blur(); blur();
+      return d;
+    };
+    let d = grid(n);
+    // the sector's normal is for the whole face; turn square on to the rock at this line
+    let sx = 0, sxx = 0, sd = 0, sxd = 0, k = 0;
+    for (let j = 0; j < nys; j++) for (let i = 0; i < nxs; i++) {
+      const lx = -X + i * S, ly = y0 + j * S;
+      if (Math.abs(lx) > 8 || ly < 1 || ly > H - 1) continue;
+      const v = d[j * nxs + i]; sx += lx; sxx += lx * lx; sd += v; sxd += lx * v; k++;
+    }
+    const b = k > 2 ? (k * sxd - sx * sd) / (k * sxx - sx * sx) : 0;
+    if (Math.abs(b) > 0.05) {
+      const u = new THREE.Vector3(n.z, 0, -n.x);
+      n = n.sub(u.multiplyScalar(clamp(b, -1.5, 1.5))).normalize();
+      d = grid(n);
+    }
+    const depth = (x, y) => {
+      const gx = clamp((x + X) / S, 0, nxs - 1.001), gy = clamp((y - y0) / S, 0, nys - 1.001);
+      const i = Math.floor(gx), j = Math.floor(gy), fx = gx - i, fy = gy - j;
+      return (d[j * nxs + i] * (1 - fx) + d[j * nxs + i + 1] * fx) * (1 - fy) + (d[(j + 1) * nxs + i] * (1 - fx) + d[(j + 1) * nxs + i + 1] * fx) * fy;
+    };
+    const u = new THREE.Vector3(n.z, 0, -n.x);
+    const matrix = new THREE.Matrix4().makeBasis(u, new THREE.Vector3(0, 1, 0), n).setPosition(o);
+    const rot = new THREE.Matrix4().makeBasis(u, new THREE.Vector3(0, 1, 0), n).invert();
+    // height of the island's ground under a point in the climb's frame, so the camera keeps above it
+    const v = new THREE.Vector3();
+    const groundAt = (x, z) => { v.set(x, 0, z).applyMatrix4(matrix); return this.hAt(v.x, v.z) - o.y; };
+    return { H, depth, groundAt, matrix, sunDir: this.sunDir.clone().applyMatrix4(rot), view: this };
+  }
+
+  /** Draw Portland as the climb's backdrop: the climb camera, carried into the island's frame. */
+  renderBackdrop(cam, matrix, dt, clip) {
+    const c = this.extCam || (this.extCam = new THREE.PerspectiveCamera());
+    c.matrixAutoUpdate = false; c.matrixWorldAutoUpdate = false;
+    cam.updateMatrixWorld();
+    c.projectionMatrix.copy(cam.projectionMatrix); c.projectionMatrixInverse.copy(cam.projectionMatrixInverse);
+    c.matrixWorld.multiplyMatrices(matrix, cam.matrixWorld); c.matrixWorldInverse.copy(c.matrixWorld).invert();
+    c.position.setFromMatrixPosition(c.matrixWorld);
+    if (this.timeU) this.timeU.value += dt;
+    // the climb draws its own shadows close up; the island's would cost a second shadow pass
+    this.sun.castShadow = false;
+    if (this.topoLine) this.topoLine.visible = false;
+    this.sky.position.copy(c.position);
+    this.patchLod(c);
+    // clip: [half width, bottom, top, front] of the box round the route, in the climb's frame
+    CLIP.m.value.copy(matrix).invert();
+    CLIP.box.value.set(...clip);
+    this.gl.r.render(this.scene, c);
+    CLIP.box.value.set(0, 0, 0, 0);
   }
 
   hide() { this.pins.hidden = true; }

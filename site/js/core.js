@@ -1,7 +1,7 @@
 // Force — pure analysis functions. No DOM, no browser APIs: everything here runs in Node tests too.
 // Times are in seconds, forces in kg. Sample arrays are [[t, f], ...] sorted by t.
 
-export const APP_VERSION = '1.15.0';
+export const APP_VERSION = '1.16.0';
 export const KG_TO_N = 9.80665;
 
 // ---------------------------------------------------------------------------------------------
