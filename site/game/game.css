@@ -116,3 +116,16 @@ h1, h2, p { margin: 0; }
 .t-dyno { color: #ffd23d; }
 .t-match { color: #5fd4d8; }
 .route .meta { flex-wrap: wrap; }
+
+/* every screen slides up and fades in */
+#app.enter > * { animation: rise 0.45s cubic-bezier(.2,.8,.2,1) both; }
+#app.enter > *:nth-child(2) { animation-delay: 0.04s; }
+#app.enter > *:nth-child(3) { animation-delay: 0.08s; }
+#app.enter > *:nth-child(4) { animation-delay: 0.12s; }
+#app.enter > *:nth-child(5) { animation-delay: 0.16s; }
+#app.enter > *:nth-child(n+6) { animation-delay: 0.2s; }
+@keyframes rise { from { opacity: 0; transform: translateY(14px); } }
+@media (prefers-reduced-motion: reduce) { #app.enter > * { animation: none; } }
+
+#app { position: relative; z-index: 1; }
+#stage.behind { filter: blur(8px) brightness(0.32) saturate(1.2); transform: scale(1.04); transition: filter 0.8s, transform 0.8s; }

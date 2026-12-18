@@ -2,6 +2,12 @@
 
 `APP_VERSION` (core.js) and `package.json` follow the release. `VERSION` in `site/sw.js` gets a `-n` suffix that is bumped on every deploy.
 
+## 1.10.0 (sw `force-1.10.0-1`)
+
+- Force Routes has **flow**: unbroken time in the band builds a streak across holds, up to ×6. The trace and the puck glow amber as it grows, with a chime at each level. Slipping out ends it. It's cosmetic for now and doesn't change the score.
+- **Ambience and music** for each crag: wind with gusts, a soft pad chord, and birds by day or chirps at night. A heartbeat speeds up and gets louder as pump rises, the pad brightens with pump, and a quiet tone plays while you're in the band (never on blind or match holds).
+- Results count up over the blurred last frame of the climb, and every screen slides in.
+
 ## 1.9.0 (sw `force-1.9.0-1`)
 
 - Force Routes looks the part. Each crag has its own scenery: a sky, layered ridges with fog, sun rays, birds and drifting motes. The Quarry is warm evening sandstone, Slate Gully is cold blue dusk, and the weekly route is granite at night. The cliff is painted with facets, bedding, cracks, lichen and light from the sun's side.

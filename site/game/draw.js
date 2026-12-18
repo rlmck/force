@@ -63,6 +63,8 @@ export class Scene {
     this.shakeAmp = 0;
     this.banner = null;
     this.chalked = -1;
+    this.flow = { t: 0, level: 0, pulse: 0 };
+    this.flowEvents = [];
     this.particles = [];
     this.popups = [];
     this.flash = null;
@@ -131,6 +133,15 @@ export class Scene {
       const hip = add(this.pose.hip, 0, this.pose.U * 1.4);
       for (let i = 0; i < 22; i++) this.particles.push({ stop: 0, at: hip, dx: (this.rand() - 0.5) * 0.03, dy: (this.rand() - 0.5) * 0.02, vx: (this.rand() - 0.5) * 0.4, vy: -this.rand() * 0.5, life: 0.9 + this.rand() * 1.2, age: 0, size: 0.5 + this.rand() * 1.4 });
     }
+    // flow: unbroken time in the band across holds (jugs pause it, slipping out ends it). Cosmetic.
+    const fl = this.flow;
+    if (ph.kind === 'hold' && !ph.hidden && ph.type !== 'dyno' && run.t - ph.start > TUNING.settle) {
+      if (run.inBand) fl.t += dt;
+      else if (fl.t > 0) { if (fl.level > 0) this.flowEvents.push({ type: 'flowLost' }); fl.t = 0; fl.level = 0; }
+    }
+    const lvl = Math.min(5, Math.floor(fl.t / 5));
+    if (lvl > fl.level) { fl.level = lvl; fl.pulse = 1; this.flowEvents.push({ type: 'flow', level: lvl }); this.popups.push({ text: `Flow ×${lvl + 1}`, sub: 'Locked in', colour: C.amber, life: 1.4, age: 0 }); }
+    fl.pulse = Math.max(0, fl.pulse - dt * 1.5);
     this.shakeAmp = Math.max(0, this.shakeAmp - dt * 4);
     if (this.banner) { this.banner.age += dt; if (this.banner.age > this.banner.life) this.banner = null; }
     const pos = lerp(c.from, c.stop, ease(c.k)) - c.fallY / sp;
@@ -590,9 +601,11 @@ export class Scene {
       if (x1 - x0 > u * 12 && p.start > run.t) { g.fillStyle = C.glacier; g.font = `600 ${u * 3.4}px 'Barlow Condensed', sans-serif`; g.fillText('REST', x0 + u * 1.5, Y(0.08) - u * 1.2); }
     }
     // past trace
-    g.strokeStyle = C.chalk;
-    g.lineWidth = u * 0.9;
+    const fl = this.flow;
+    g.strokeStyle = fl.level ? C.amber : C.chalk;
+    g.lineWidth = u * (0.9 + fl.level * 0.15);
     g.lineJoin = 'round';
+    if (fl.level) { g.shadowColor = C.amber; g.shadowBlur = u * (1 + fl.level); }
     g.beginPath();
     let pen = false;
     for (const [t, v] of this.trace) {
@@ -638,15 +651,16 @@ export class Scene {
     const dyno = holding && phase.type === 'dyno';
     const stuck = dyno && run.holds[phase.index].stuck;
     const good = dyno ? stuck : holding ? Math.abs(err) <= phase.half : f < 0.15;
-    const puck = good ? C.ok : holding ? C.danger : C.chalk;
+    const puck = good ? (this.flow.level ? C.amber : C.ok) : holding ? C.danger : C.chalk;
     g.save();
     g.shadowColor = puck;
-    g.shadowBlur = u * 4;
+    g.shadowBlur = u * (4 + this.flow.level * 1.5 + this.flow.pulse * 8);
     g.fillStyle = puck;
     g.beginPath();
-    g.arc(nowX, Y(f), u * 2.4, 0, Math.PI * 2);
+    g.arc(nowX, Y(f), u * (2.4 + this.flow.pulse * 1.6), 0, Math.PI * 2);
     g.fill();
     g.restore();
+    this.drawFlow(g, T, u);
     // live % beside the puck, and an arrow telling you which way to go
     g.font = `700 ${u * 8}px 'Barlow Condensed', sans-serif`;
     g.fillStyle = C.chalk;
@@ -663,6 +677,31 @@ export class Scene {
       g.font = `700 ${u * 5}px 'Barlow Condensed', sans-serif`;
       g.fillText(up ? '▲ PULL' : '▼ EASE', nowX + u * 4, Y(f) + u * (up ? -2 : 5));
     }
+  }
+
+  /** Flow badge in the trace's top-right: level pips and progress to the next level. */
+  drawFlow(g, T, u) {
+    const fl = this.flow;
+    if (fl.t <= 0.5 && !fl.level) return;
+    const w = u * 22, h = u * 7;
+    const x = T.x + T.w - w - u * 2, y = T.y + u * 2;
+    g.save();
+    g.fillStyle = 'rgba(0,0,0,0.45)';
+    round(g, x, y, w, h, u * 2);
+    g.fill();
+    g.fillStyle = fl.level ? C.amber : C.muted;
+    g.font = `700 ${u * 4}px 'Barlow Condensed', sans-serif`;
+    g.fillText(fl.level ? `FLOW ×${fl.level + 1}` : 'FLOW', x + u * 2, y + u * 4.4);
+    const prog = fl.level >= 5 ? 1 : (fl.t % 5) / 5;
+    g.fillStyle = 'rgba(255,255,255,0.12)';
+    g.fillRect(x + u * 2, y + h - u * 1.6, w - u * 4, u * 0.7);
+    g.fillStyle = C.amber;
+    g.fillRect(x + u * 2, y + h - u * 1.6, (w - u * 4) * prog, u * 0.7);
+    for (let i = 0; i < 5; i++) {
+      g.fillStyle = i < fl.level ? C.amber : 'rgba(255,255,255,0.15)';
+      g.beginPath(); g.arc(x + w - u * 2.5 - i * u * 2.2, y + u * 3, u * 0.7, 0, Math.PI * 2); g.fill();
+    }
+    g.restore();
   }
 
   tag(g, L, text, colour) {
