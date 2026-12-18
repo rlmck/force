@@ -602,6 +602,39 @@ export class PortlandView {
   setCards(cards) { this.cards = cards; }
 
   // A slow orbit in front of a crag: swings along the cliff and back, so you see the face and its neighbours
+  // A low drone pass along a crag: tracking along the face past its climbs and back, out from
+  // the rock about as far as the cliff is tall, then on to the area's next sector.
+  passes(c) {
+    if (c.passes) return c.passes;
+    c.passes = [];
+    for (const sec of c.sectors || [{ id: null }]) {
+      const rs = c.routes.filter((r) => r.topo && (!sec.id || r.sector === sec.id));
+      if (!rs.length) continue;
+      const n = rs[0].topo.n, side = { x: n.z, z: -n.x }, o = rs[0].topo.foot;
+      const along = rs.map((r) => (r.topo.foot.x - o.x) * side.x + (r.topo.foot.z - o.z) * side.z);
+      let lo = Math.min(...along) - 25, hi = Math.max(...along) + 25;
+      if (hi - lo < 80) { const m = (hi + lo) / 2; lo = m - 40; hi = m + 40; }
+      const mid = rs.reduce((y, r) => y + (r.topo.foot.y + r.topo.top.y) / 2, 0) / rs.length;
+      const h = Math.max(10, rs.reduce((y, r) => y + r.topo.top.y - r.topo.foot.y, 0) / rs.length);
+      const at = (k) => new THREE.Vector3(o.x + side.x * k, mid, o.z + side.z * k);
+      c.passes.push({ a: at(lo), b: at(hi), n, mid, h });
+    }
+    return c.passes;
+  }
+
+  facePass(c, t, far = 1, eye = new THREE.Vector3(), look = new THREE.Vector3()) {
+    const ps = this.passes(c);
+    if (!ps.length) { this.orbit(c, t, 560 * far, 210 * far, eye); look.copy(c.view.face); return { eye, look }; }
+    const PER = 26, P = ps[Math.floor(t / PER) % ps.length];
+    const u = (t % PER) / PER, q = 0.5 - 0.5 * Math.cos(u * Math.PI * 2), dir = Math.sin(u * Math.PI * 2) >= 0 ? 1 : -1;
+    const d = (38 + P.h * 1.3) * far;
+    eye.lerpVectors(P.a, P.b, q).add(new THREE.Vector3(P.n.x * d, P.h * 0.35 + 6 * far, P.n.z * d));
+    eye.y = Math.max(eye.y, this.hAt(eye.x, eye.z) + 6);
+    // look a little ahead along the way the drone is going, as a pilot would
+    look.lerpVectors(P.a, P.b, clamp(q + dir * 0.12, -0.1, 1.1));
+    return { eye, look };
+  }
+
   orbit(c, t, dist, up, out = new THREE.Vector3()) {
     const v = c.view;
     const a = Math.sin(t * 0.16 + v.face.x * 0.01) * 0.75;
@@ -637,10 +670,9 @@ export class PortlandView {
       tau = 1.1;
       this.topoMat.opacity = 0.75 + 0.2 * Math.sin(this.t * 3);
     } else if (this.focus) {
-      // the picked crag's own flyby: a slow orbit out at sea in front of the face
-      eye = this.orbit(this.focus, this.t, 560, 210);
-      look = this.focus.view.face.clone();
-      tau = 1.4;
+      // the picked crag's own flyby: a low drone pass along the face, past its climbs
+      ({ eye, look } = this.facePass(this.focus, this.t));
+      tau = 0.7;
     } else {
       this.u = (this.u + dt / LOOP_SECS) % 1;
       eye = this.eyePath.getPointAt(this.u);
@@ -716,10 +748,10 @@ export class PortlandView {
         rt.mat = new THREE.MeshBasicMaterial({ map: rt.texture, depthTest: false, depthWrite: false });
       }
       if (k !== this.cardTurn && !fresh) return;
-      this.orbit(c, this.t + 7, 340, 130, cam.position);
+      const fp = this.facePass(c, this.t + 7 + k * 5, 1.5, cam.position);
       cam.aspect = b.width / b.height;
       cam.updateProjectionMatrix();
-      cam.lookAt(c.view.face);
+      cam.lookAt(fp.look);
       this.sky.position.copy(cam.position);
       r.setRenderTarget(rt);
       r.render(this.scene, cam);

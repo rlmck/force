@@ -2,6 +2,12 @@
 
 `APP_VERSION` (core.js) and `package.json` follow the release. `VERSION` in `site/sw.js` gets a `-n` suffix that is bumped on every deploy.
 
+## 1.17.0 (sw `force-1.17.0-1`)
+
+- **Committed moves**: the climber no longer glides up the rock. Each move is earned by the pull, then done fast: a beat of loading, a snap of the hand, a latch with a thud, a puff of chalk and a hold flash, and the body swings in under it on a spring. Falling behind (a scramble to the jug) makes the moves quicker.
+- **The pull shows in the body**: too light and the hips sag off the rock; too hard and the shoulders hunch and shake; on target the body is tight to the wall.
+- **Closer flybys**: a picked crag (and its card) gets a low drone pass along the face past its climbs, about as far out as the cliff is tall, moving on to each sector of an area in turn.
+
 ## 1.16.0 (sw `force-1.16.0-1`)
 
 - **Climb the real cliff**: a Portland route is now played on its actual face. The climb's rock follows the 1 m LIDAR face at that line (with fine beds and edges on top), the rest of the island is drawn round it in the same view, and the light comes from where the sun is on the island. The wide shots (getting on, shaking out, topping out) pull back to show the crag. The moves stretch so the route tops out at the real height of the cliff. `?flat=1` plays the old made-up crag.
