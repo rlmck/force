@@ -31,6 +31,8 @@ E0, N1 = 366000, 75000  # top-left of the mosaic (British National Grid)
 # cliff, undercliff and shore; the West Cliffs ones are long and thin because the cliff runs N-S.
 PATCHES = [
     ('blacknor', 50.5397, -2.4548, 260, 560),
+    # Fallen Slab: the huge tilted slab on the shore at Blacknor Beach, SY 68005 71945
+    ('blacknor-beach', 50.5462, -2.4532, 260, 260),
     ('battleship', 50.5339, -2.4540, 260, 320),
     ('wallsend', 50.5257, -2.4555, 280, 340),
     ('coastguard', 50.5212, -2.4595, 280, 320),
@@ -83,6 +85,34 @@ def fbm(shape, scale, seed, oct=4):
     return out / tot
 
 
+def bake(Hc, cstep, CX, CZ, sat, meta, seed):
+    """Colour from shape: limestone, bedding, hollows, the waterline, and the satellite's green on flat ground."""
+    nx, nz, step, x0, z0 = meta['nx'], meta['nz'], meta['step'], meta['x0'], meta['z0']
+    gy, gxx = np.gradient(Hc, cstep)
+    slope = np.hypot(gxx, gy)
+    R = max(1.0, 3.0 / cstep)
+    cav = Hc - nd.gaussian_filter(Hc, R * 2)
+    k = max(3, int(round(3.5 / cstep)) | 1)
+    rough = np.sqrt(np.maximum(nd.uniform_filter(Hc * Hc, k) - nd.uniform_filter(Hc, k) ** 2, 0))
+    n1, n2 = fbm(Hc.shape, max(4, 20 / cstep), seed), fbm(Hc.shape, max(2, 3 / cstep), seed + 1)
+    bed = 0.5 + 0.5 * np.sin(Hc * 2.4 + n1 * 9)
+    rock = np.stack([0.80 + 0.06 * n2 - 0.07 * bed, 0.77 + 0.06 * n2 - 0.07 * bed, 0.70 + 0.05 * n2 - 0.06 * bed], -1)
+    rock *= (0.86 + 0.2 * n1)[..., None]
+    cj, ci = (CZ - z0) / step, (CX - x0) / step
+    s = np.stack([nd.map_coordinates(sat[..., ch], [cj, ci], order=3, mode='nearest') for ch in range(3)], -1)
+    s = np.clip(np.clip(s, 0, 1) ** 0.9 * 1.12, 0, 1)
+    green = np.clip((s[..., 1] - (s[..., 0] + s[..., 2]) / 2) * 6, 0, 1)
+    flat = 1 - np.clip((slope - 0.45) / 0.5, 0, 1)
+    grassy = flat * np.clip(green * 1.4 + (rough < 0.25) * 0.4, 0, 1) * (Hc > 6)
+    grass = s * (0.85 + 0.3 * n2[..., None])
+    col = rock + (grass - rock) * grassy[..., None] * 0.9
+    col *= np.clip(1 + cav * 0.22, 0.45, 1.15)[..., None]
+    wet = np.clip(1 - (Hc - 0.5) / 2.0, 0, 1)
+    col = col + (np.array([0.27, 0.27, 0.22]) - col) * (wet * 0.75)[..., None]
+    col[Hc < -1] = [0.08, 0.2, 0.26]
+    return col
+
+
 def main(raw):
     meta = json.load(open(os.path.join(OUT, 'meta.json')))
     dsm, dtm = mosaic(raw, 'dsm'), mosaic(raw, 'dtm')
@@ -116,6 +146,8 @@ def main(raw):
     # satellite colour on the base grid, used as a tint for grass in the patches
     sat = np.asarray(Image.open(os.path.join(OUT, 'colour.jpg')).convert('RGB')).astype(np.float32) / 255
 
+    best2 = nd.uniform_filter(np.nan_to_num(best, nan=-2.0), size=2)
+
     # 2. a 1 m patch around each crag
     patches = []
     for pid, plat, plon, w_m, h_m in PATCHES:
@@ -126,11 +158,8 @@ def main(raw):
         pE, pN = to_bng.transform(meta['lon0'] + PX / meta['kx'], meta['lat0'] - PZ / meta['ky'])
         # the patches use the surface model throughout: blocks and pillars are what we're after
         H = bilinear(np.where(sea, -2.0, surf), pE, pN)
-        # the outer 15 m blends to the island grid, so the patch meets it without a step
-        gi = (PX - x0) / step; gj = (PZ - z0) / step
-        i0 = np.clip(np.floor(gi).astype(int), 0, nx - 2); j0 = np.clip(np.floor(gj).astype(int), 0, nz - 2)
-        fi, fj = gi - i0, gj - j0
-        Hb = Hnew[j0, i0] * (1 - fi) * (1 - fj) + Hnew[j0, i0 + 1] * fi * (1 - fj) + Hnew[j0 + 1, i0] * (1 - fi) * fj + Hnew[j0 + 1, i0 + 1] * fi * fj
+        # the outer 15 m blends to the 2 m tile surface, so the patch meets the tiles without a step
+        Hb = bilinear(best2, pE, pN)
         Hb = np.where(Hb <= 0.3, -4.0, Hb)
         d = np.minimum.reduce([PX - px0, px0 + w_m - PX, PZ - pz0, pz0 + h_m - PZ])
         k = np.clip(d / 15.0, 0, 1)
@@ -138,39 +167,41 @@ def main(raw):
         H = Hb + (H - Hb) * k
         Image.fromarray(pack(H)).save(os.path.join(OUT, f'patch-{pid}.png'))
 
-        # colour at 0.5 m, baked from the shape
         cnx, cnz = int(w_m / CSTEP) + 1, int(h_m / CSTEP) + 1
         Hc = nd.zoom(H, (cnz / H.shape[0], cnx / H.shape[1]), order=1)
-        gy, gxx = np.gradient(Hc, CSTEP)
-        slope = np.hypot(gxx, gy)
-        cav = Hc - nd.gaussian_filter(Hc, 6)            # hollows < 0 < ridges, about 3 m across
-        rough = np.sqrt(np.maximum(nd.uniform_filter(Hc * Hc, 7) - nd.uniform_filter(Hc, 7) ** 2, 0))
-        n1, n2 = fbm(Hc.shape, 40, sum(map(ord, pid))), fbm(Hc.shape, 6, sum(map(ord, pid)) + 1)
-        # Portland stone: cream-grey, with bedding bands in the height on steep faces
-        bed = 0.5 + 0.5 * np.sin(Hc * 2.4 + n1 * 9)
-        rock = np.stack([0.80 + 0.06 * n2 - 0.07 * bed, 0.77 + 0.06 * n2 - 0.07 * bed, 0.70 + 0.05 * n2 - 0.06 * bed], -1)
-        # weathered grey faces and pale fresh scars
-        rock *= (0.86 + 0.2 * n1)[..., None]
-        # grass and scrub from the satellite where it's flattish
         CX, CZ = np.meshgrid(px0 + np.arange(cnx) * CSTEP, pz0 + np.arange(cnz) * CSTEP)
-        cj, ci = (CZ - z0) / step, (CX - x0) / step
-        s = np.stack([nd.map_coordinates(sat[..., ch], [cj, ci], order=3, mode='nearest') for ch in range(3)], -1)
-        s = np.clip(s ** 0.9 * 1.12, 0, 1)
-        green = np.clip((s[..., 1] - (s[..., 0] + s[..., 2]) / 2) * 6, 0, 1)
-        flat = 1 - np.clip((slope - 0.45) / 0.5, 0, 1)
-        grassy = flat * np.clip(green * 1.4 + (rough < 0.25) * 0.4, 0, 1) * (Hc > 6)
-        grass = s * (0.85 + 0.3 * n2[..., None])
-        col = rock + (grass - rock) * grassy[..., None] * 0.9
-        # boulder fields: dark gaps between blocks, light tops
-        col *= np.clip(1 + cav * 0.22, 0.45, 1.15)[..., None]
-        # the waterline: wet, dark and weedy for the first metre or two
-        wet = np.clip(1 - (Hc - 0.5) / 2.0, 0, 1)
-        col = col + (np.array([0.27, 0.27, 0.22]) - col) * (wet * 0.75)[..., None]
-        col[Hc < -1] = [0.08, 0.2, 0.26]
+        col = bake(Hc, CSTEP, CX, CZ, sat, meta, sum(map(ord, pid)))
         Image.fromarray((np.clip(col, 0, 1) * 255).astype(np.uint8)).save(os.path.join(OUT, f'patch-{pid}.jpg'), quality=84)
         patches.append({'id': pid, 'x0': px0, 'z0': pz0, 'nx': pnx, 'nz': pnz, 'step': STEP})
         print(pid, pnx, pnz, float(np.nanmin(H)), float(np.nanmax(H)))
 
+    # 3. the whole LIDAR area as 1 km tiles of 2 m heights, streamed by the game with distance LOD
+    os.makedirs(os.path.join(OUT, 't'), exist_ok=True)
+    from_bng = Transformer.from_crs('EPSG:27700', 'EPSG:4326', always_xy=True)
+    tiles = []
+    TN = 501
+    for e in range(366, 371):
+        for n in range(68, 75):
+            ii, jj = np.meshgrid(np.arange(TN) * 2.0, np.arange(TN) * 2.0)
+            E = e * 1000 + ii; N = (n + 1) * 1000 - jj
+            H = bilinear(best2, E, N)
+            if (H > 0.5).mean() < 0.002:
+                continue
+            H = np.where(H <= 0.3, -4.0, H)
+            # an affine fit from grid (i, j) to the game's metres (x east, z south)
+            si, sj = np.meshgrid(np.linspace(0, TN - 1, 5), np.linspace(0, TN - 1, 5))
+            lon, lat = from_bng.transform(e * 1000 + si * 2.0, (n + 1) * 1000 - sj * 2.0)
+            gx = (lon - meta['lon0']) * meta['kx']; gz = -(lat - meta['lat0']) * meta['ky']
+            Amat = np.stack([np.ones(si.size), si.ravel(), sj.ravel()], -1)
+            ax = np.linalg.lstsq(Amat, gx.ravel(), rcond=None)[0]; az = np.linalg.lstsq(Amat, gz.ravel(), rcond=None)[0]
+            tid = f'E{e}_N{n:03d}'
+            Image.fromarray(pack(H)).save(os.path.join(OUT, 't', tid + '.png'))
+            # colour at 2 m (a stand-in until the aerial photos are in)
+            CX = ax[0] + ax[1] * ii / 2 + ax[2] * jj / 2; CZ = az[0] + az[1] * ii / 2 + az[2] * jj / 2
+            col = bake(H, 2.0, CX, CZ, sat, meta, e * 100 + n)
+            Image.fromarray((np.clip(col, 0, 1) * 255).astype(np.uint8)).save(os.path.join(OUT, 't', tid + '.jpg'), quality=82)
+            tiles.append({'id': tid, 'n': TN, 'ax': [round(v, 4) for v in ax], 'az': [round(v, 4) for v in az]})
+    meta['tiles'] = tiles
     meta['patches'] = patches
     meta['credits'] = ('Terrain: Environment Agency LIDAR Composite DTM and first-return DSM, 1 m (© Environment Agency copyright and/or database right 2026, '
                        'Open Government Licence v3.0), with Tilezen terrain tiles beyond the survey. Colour: contains modified Copernicus Sentinel data 2024.')
