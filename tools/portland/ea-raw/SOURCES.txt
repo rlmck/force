@@ -1,0 +1,34 @@
+Isle of Portland, Dorset: Environment Agency LIDAR extracts
+===========================================================
+
+Downloaded 2026-12-18 from a home connection, one request at a time, ~1.5 s apart.
+
+Area: British National Grid (EPSG:27700), E 366000-371000, N 068000-075000,
+as 35 tiles of 1 km x 1 km. File names are the lower-left corner in km:
+E367_N070.tif covers E 367000-368000, N 070000-071000.
+Each tile is a 1000 x 1000 px GeoTIFF at 1 m, Float32 metres, Deflate-compressed.
+Tiles fully at sea may hold only nodata. dsm/E370_N068.tif is missing: the DSM
+WCS returned "Unable to read a coverage" for that tile (open sea, no survey).
+
+dtm/  LIDAR Composite Digital Terrain Model (DTM) 1m
+      WCS 2.0.1: https://environment.data.gov.uk/spatialdata/lidar-composite-digital-terrain-model-dtm-1m/wcs
+      CoverageId: 13787b9a-26a4-4775-8523-806d13af58fc__Lidar_Composite_Elevation_DTM_1m
+
+dsm/  LIDAR Composite First Return Digital Surface Model (FZ DSM) 1m
+      WCS 2.0.1: https://environment.data.gov.uk/spatialdata/lidar-composite-digital-surface-model-first-return-dsm-1m/wcs
+      CoverageId: df4e3ec3-315e-48aa-aaaf-b5ae74d7b2bb__Lidar_Composite_Elevation_FZ_DSM_1m
+
+Request per tile (example):
+  <wcs>?service=WCS&version=2.0.1&request=GetCoverage&CoverageId=<id>&format=image/tiff
+       &subset=E(367000,368000)&subset=N(070000,071000)&geotiff:compression=Deflate
+
+Aerial photography: NOT included. The EA "Vertical Aerial Photography" dataset
+has no public WMS; imagery is only offered as ECW files through the survey
+download portal (https://environment.data.gov.uk/DefraDataDownload/?Mode=survey).
+Its index (WFS survey-index-files, layer Vertical_photography_index_catalogue)
+shows full Portland cover at 10 cm RGBN from 2014-09/11, and 10 cm IRRGBN
+from 2023-11-03 for the north of the island only (SY6575, SY6674-75, SY6773-75, SY6873-75).
+
+Licence: Open Government Licence v3.0
+  https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/
+Attribution: © Environment Agency copyright and/or database right 2026. All rights reserved.
