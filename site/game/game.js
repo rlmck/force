@@ -185,7 +185,8 @@ const views = {
     return [
       top,
       h('section', { class: 'dock' },
-        !portland ? h('div', { class: 'craglist' }, ...PORTLAND.map((c) => h('button', { class: 'btn ghost', onclick: () => { screen.crag = c.id; render(); } }, c.name))) : h('p', { class: 'hint' }, 'Tap a crag'),
+        // always a plain list of crags too: the moving map labels are hard to hit on some screens
+        h('div', { class: portland ? 'cragrow' : 'craglist' }, ...PORTLAND.map((c) => h('button', { class: 'btn ghost', onclick: () => { sfx.unlock(); sfx.play('ui'); screen.crag = c.id; render(); } }, c.name))),
         weeklyPill(s, canClimb),
         inputBar(),
         h('div', { class: 'maxrow' },
