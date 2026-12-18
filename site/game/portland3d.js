@@ -43,10 +43,20 @@ export class PortlandView {
     const H = new Float32Array(nx * nz);
     for (let i = 0; i < nx * nz; i++) H[i] = (hp[i * 4] * 256 + hp[i * 4 + 1]) / meta.hScale - meta.hOff;
     this.H = H;
+    // 1 m patches round the crags (tools/portland/build_ea.py): decoded first, so hAt() and the
+    // island mesh (which leaves a hole under each) know about them
+    this.patches = await Promise.all((meta.patches || []).map(async (pm) => {
+      const px = await pixels(base + `patch-${pm.id}.png`);
+      const h = new Float32Array(pm.nx * pm.nz);
+      for (let i = 0; i < h.length; i++) h[i] = (px[i * 4] * 256 + px[i * 4 + 1]) / meta.hScale - meta.hOff;
+      return { ...pm, h, x1: pm.x0 + (pm.nx - 1) * pm.step, z1: pm.z0 + (pm.nz - 1) * pm.step };
+    }));
     this.buildTerrain(H, cp);
+    this.buildPatches(base);
     this.buildSky();
     this.buildLandmarks();
     this.placeCrags();
+    this.placeRoutes();
     this.buildPath();
     this.ready = true;
   }
@@ -54,6 +64,12 @@ export class PortlandView {
   // metres east (x) and south (z) of the origin
   xz(lat, lon) { const m = this.meta; return { x: (lon - m.lon0) * m.kx, z: -(lat - m.lat0) * m.ky }; }
   hAt(x, z) {
+    for (const p of this.patches || []) {
+      if (x < p.x0 || x > p.x1 || z < p.z0 || z > p.z1) continue;
+      const gx = Math.min((x - p.x0) / p.step, p.nx - 1.001), gz = Math.min((z - p.z0) / p.step, p.nz - 1.001);
+      const i = Math.floor(gx), j = Math.floor(gz), fx = gx - i, fz = gz - j, H = p.h, n = p.nx;
+      return (H[j * n + i] * (1 - fx) + H[j * n + i + 1] * fx) * (1 - fz) + (H[(j + 1) * n + i] * (1 - fx) + H[(j + 1) * n + i + 1] * fx) * fz;
+    }
     const m = this.meta;
     const gx = clamp((x - m.x0) / m.step, 0, m.nx - 1.001), gz = clamp((z - m.z0) / m.step, 0, m.nz - 1.001);
     const i = Math.floor(gx), j = Math.floor(gz), fx = gx - i, fz = gz - j, H = this.H, n = m.nx;
@@ -71,6 +87,9 @@ export class PortlandView {
     for (let j = 0; j < nz - 1; j++) {
       for (let i = 0; i < nx - 1; i++) {
         if (Math.max(at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1)) <= LAND) continue;
+        // leave a hole where a 1 m patch takes over (the patch's outer 15 m matches this grid)
+        const cx = x0 + (i + 0.5) * step, cz = z0 + (j + 0.5) * step;
+        if (this.patches.some((p) => cx > p.x0 + 6 && cx < p.x1 - 6 && cz > p.z0 + 6 && cz < p.z1 - 6)) continue;
         cells.push(j * nx + i);
         for (const k of [j * nx + i, j * nx + i + 1, (j + 1) * nx + i, (j + 1) * nx + i + 1]) if (map[k] < 0) map[k] = nv++;
       }
@@ -162,6 +181,90 @@ export class PortlandView {
     const outer = new THREE.Mesh(new THREE.PlaneGeometry(80000, 80000).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: deep, roughness: 0.22 }));
     outer.position.y = -0.6;
     this.scene.add(outer);
+  }
+
+  // Each patch: a 1 m grid with its baked 0.5 m colour, and a half-resolution index for when it's far off
+  buildPatches(base) {
+    const loader = new THREE.TextureLoader();
+    this.patchMeshes = [];
+    for (const p of this.patches) {
+      const { nx, nz, step, h } = p;
+      const pos = new Float32Array(nx * nz * 3), uv = new Float32Array(nx * nz * 2), nor = new Float32Array(nx * nz * 3);
+      const at = (i, j) => h[clamp(j, 0, nz - 1) * nx + clamp(i, 0, nx - 1)];
+      for (let j = 0; j < nz; j++) {
+        for (let i = 0; i < nx; i++) {
+          const v = j * nx + i;
+          pos[v * 3] = p.x0 + i * step; pos[v * 3 + 1] = h[v]; pos[v * 3 + 2] = p.z0 + j * step;
+          uv[v * 2] = i / (nx - 1); uv[v * 2 + 1] = 1 - j / (nz - 1);
+          const hx = (at(i + 1, j) - at(i - 1, j)) / (2 * step), hz = (at(i, j + 1) - at(i, j - 1)) / (2 * step);
+          const l = Math.hypot(hx, 1, hz);
+          nor[v * 3] = -hx / l; nor[v * 3 + 1] = 1 / l; nor[v * 3 + 2] = -hz / l;
+        }
+      }
+      const tri = (S) => {
+        const out = [];
+        for (let j = 0; j + S < nz; j += S) for (let i = 0; i + S < nx; i += S) {
+          const a = j * nx + i, b = a + S, d = a + S * nx, e = d + S;
+          // split each square along its flatter diagonal, so ridges and block edges stay crisp
+          if (Math.abs(h[a] - h[e]) < Math.abs(h[b] - h[d])) out.push(a, d, e, a, e, b); else out.push(a, d, b, b, d, e);
+        }
+        return new THREE.BufferAttribute(new Uint32Array(out), 1);
+      };
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+      geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+      const full = tri(1), half = tri(2);
+      geo.setIndex(half);
+      const map = loader.load(base + `patch-${p.id}.jpg`);
+      map.colorSpace = THREE.SRGBColorSpace;
+      map.anisotropy = 4;
+      const mat = new THREE.MeshStandardMaterial({ map, roughness: 0.93, metalness: 0 });
+      mat.onBeforeCompile = (sh) => {
+        sh.vertexShader = sh.vertexShader
+          .replace('#include <common>', '#include <common>\nvarying vec3 vWPos; varying vec3 vWNorm;')
+          .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vWNorm = normalize(mat3(modelMatrix) * objectNormal);');
+        sh.fragmentShader = sh.fragmentShader
+          .replace('#include <common>', `#include <common>
+            varying vec3 vWPos; varying vec3 vWNorm;
+            float h21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+            float vn(vec2 p) { vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
+              return mix(mix(h21(i), h21(i + vec2(1, 0)), u.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), u.x), u.y); }`)
+          .replace('#include <map_fragment>', `#include <map_fragment>
+            // vertical faces get bedding and vertical streaks from world position, since the
+            // colour texture is a top-down bake and stretches down a wall
+            float wall = 1.0 - smoothstep(0.35, 0.7, vWNorm.y);
+            vec2 fp = vec2(vWPos.x + vWPos.z * 0.7, vWPos.y);
+            // Portland stone beds: layers 0.6 to 2 m thick, each its own shade, with a dark seam between
+            float wob = vn(fp * vec2(0.06, 0.0)) * 1.6 + vn(fp * vec2(0.4, 0.0)) * 0.25;
+            float ly = (vWPos.y + wob) / (1.1 + 0.9 * vn(vec2(fp.x * 0.01, 2.0)));
+            float layer = floor(ly), f = fract(ly);
+            float tone = h21(vec2(layer, 3.7));
+            float seam = 1.0 - smoothstep(0.0, 0.07, f) * smoothstep(1.0, 0.93, f);
+            // rain streaks of grey weathering down the face, and blotchy patina
+            float streak = smoothstep(0.35, 0.75, vn(vec2(fp.x * 0.45, fp.y * 0.03 + vn(fp * 0.15) * 0.6)));
+            float blotch = vn(fp * 0.35) * 0.6 + vn(fp * 1.1) * 0.4;
+            float grain = vn(fp * 2.5) * 0.5 + vn(fp * 9.0) * 0.5;
+            vec3 stone = mix(vec3(0.86, 0.82, 0.74), vec3(0.70, 0.69, 0.66), tone) * (0.86 + 0.18 * grain);
+            stone *= (1.0 - 0.16 * seam * smoothstep(0.3, 0.7, vn(fp * vec2(0.25, 1.0)))) * (0.7 + 0.5 * blotch);
+            stone = mix(stone, vec3(0.36, 0.36, 0.35), streak * 0.62);
+            stone = mix(stone, vec3(0.78, 0.55, 0.26), smoothstep(0.82, 0.95, vn(fp * 1.3 + 7.0)) * 0.35); // lichen
+            diffuseColor.rgb = mix(diffuseColor.rgb, stone, wall * 0.9);`);
+      };
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.userData = { full, half, centre: new THREE.Vector3((p.x0 + p.x1) / 2, 30, (p.z0 + p.z1) / 2) };
+      this.scene.add(mesh);
+      this.patchMeshes.push(mesh);
+    }
+  }
+
+  // full 1 m triangles for patches near the camera, half resolution further off
+  patchLod(cam) {
+    for (const m of this.patchMeshes || []) {
+      const near = cam.position.distanceTo(m.userData.centre) < 1100;
+      const want = near ? m.userData.full : m.userData.half;
+      if (m.geometry.index !== want) m.geometry.setIndex(want);
+    }
   }
 
   buildSky() {
@@ -256,6 +359,67 @@ export class PortlandView {
     }
   }
 
+  // Where each climb is: the steepest rock near its sector's position (a sector marked `spot` is one
+  // feature, like Fallen Slab, so its climbs stay on it), climbs spread along the face 9 m apart
+  // in guidebook order, left to right as you face the rock. Each gets a line from foot to top.
+  placeRoutes() {
+    const slopeAt = (x, z) => Math.hypot(this.hAt(x + 1.5, z) - this.hAt(x - 1.5, z), this.hAt(x, z + 1.5) - this.hAt(x, z - 1.5)) / 3;
+    const face = (x0, z0, R) => {
+      let best = null;
+      for (let dz = -R; dz <= R; dz += 2) for (let dx = -R; dx <= R; dx += 2) {
+        const x = x0 + dx, z = z0 + dz, h = this.hAt(x, z);
+        if (h < 2) continue;
+        const s = slopeAt(x, z) - Math.hypot(dx, dz) / (R * 3);
+        if (!best || s > best.s) best = { x, z, h, s };
+      }
+      const gx = this.hAt(best.x + 3, best.z) - this.hAt(best.x - 3, best.z), gz = this.hAt(best.x, best.z + 3) - this.hAt(best.x, best.z - 3);
+      const l = Math.hypot(gx, gz) || 1;
+      return { ...best, n: { x: -gx / l, z: -gz / l } };
+    };
+    for (const c of this.crags) {
+      for (const sec of c.sectors || []) {
+        const p = this.xz(sec.lat, sec.lon);
+        const f = face(p.x, p.z, sec.spot ? 14 : 50);
+        const side = { x: f.n.z, z: -f.n.x }; // left to right as you face the rock
+        const rs = c.routes.filter((r) => r.sector === sec.id);
+        rs.forEach((r, k) => {
+          const off = sec.spot ? (k - (rs.length - 1) / 2) * 3 : (k - (rs.length - 1) / 2) * 9;
+          let x = f.x + side.x * off, z = f.z + side.z * off;
+          // slide in and out from the sea to the steepest point at this spot
+          let bx = x, bz = z, bs = -1;
+          for (let d = -20; d <= 20; d += 1) { const s = slopeAt(x + f.n.x * d, z + f.n.z * d); if (s > bs) { bs = s; bx = x + f.n.x * d; bz = z + f.n.z * d; } }
+          // walk down to the foot of the steep ground, then up to the top
+          let fx = bx, fz = bz, tx = bx, tz = bz;
+          for (let k2 = 0; k2 < 60 && slopeAt(fx, fz) > 0.7; k2++) { fx += f.n.x; fz += f.n.z; }
+          for (let k2 = 0; k2 < 80 && slopeAt(tx, tz) > 0.5; k2++) { tx -= f.n.x; tz -= f.n.z; }
+          const pts = [];
+          const len = Math.hypot(tx - fx, tz - fz), n = Math.max(2, Math.ceil(len / 0.5));
+          for (let i = 0; i <= n; i++) {
+            const q = i / n, x2 = fx + (tx - fx) * q, z2 = fz + (tz - fz) * q;
+            pts.push(new THREE.Vector3(x2 + f.n.x * 0.9, this.hAt(x2, z2) + 0.4, z2 + f.n.z * 0.9));
+          }
+          // a line drawn straight up the rock: keep it climbing, never stepping back down
+          for (let i = 1; i < pts.length; i++) pts[i].y = Math.max(pts[i].y, pts[i - 1].y);
+          r.topo = { pts, n: f.n, foot: pts[0], top: pts[pts.length - 1] };
+        });
+      }
+    }
+  }
+
+  /** Show one climb: draw its line up the rock and fly the camera to look at it. */
+  selectRoute(id) {
+    const r = id ? this.crags.flatMap((c) => c.routes).find((x) => x.id === id) : null;
+    this.route = r?.topo ? r : null;
+    if (this.topoLine) { this.scene.remove(this.topoLine); this.topoLine.geometry.dispose(); this.topoLine = null; }
+    if (!this.route) return;
+    const pts = this.route.topo.pts;
+    const curve = new THREE.CatmullRomCurve3(pts.filter((_, i) => i % 3 === 0 || i === pts.length - 1));
+    this.topoMat = this.topoMat || new THREE.MeshBasicMaterial({ color: '#ffb21e', fog: false, depthTest: true, transparent: true, opacity: 0.95 });
+    this.topoLine = new THREE.Mesh(new THREE.TubeGeometry(curve, pts.length, 0.28, 6, false), this.topoMat);
+    this.topoLine.renderOrder = 2;
+    this.scene.add(this.topoLine);
+  }
+
   setPinInfo(id, text) { const c = this.crags.find((x) => x.id === id); if (c?.pin) c.pin.querySelector('span').textContent = text; }
 
   // The drone's loop: north over Chesil, down the West Cliffs past each crag, round the Bill, up the
@@ -266,7 +430,7 @@ export class PortlandView {
     const lm = (id) => { const l = LANDMARKS.find((x) => x.id === id); return this.xz(l.lat, l.lon); };
     const ch = lm('chesil'), ve = lm('verne');
     eyes.push(at(ch.x - 500, ch.z - 400, 520)); looks.push(at(ch.x + 900, ch.z + 1500, 60));
-    const west = ['blacknor-south', 'battleship', 'wallsend', 'coastguard'];
+    const west = ['blacknor', 'battleship', 'wallsend', 'coastguard'];
     const east = ['cheyne', 'cuttings'];
     const viewOf = (c, out, up) => {
       const v = c.view;
@@ -286,7 +450,11 @@ export class PortlandView {
     this.u = 0;
   }
 
-  select(id) { this.focus = id ? this.crags.find((c) => c.id === id) : null; }
+  select(id) {
+    const f = id ? this.crags.find((c) => c.id === id) : null;
+    if (f !== this.focus) this.selectRoute(null);
+    this.focus = f;
+  }
 
   /** Card elements ({ id, el }) whose windows each show a small looping flyby of their crag. */
   setCards(cards) { this.cards = cards; }
@@ -313,7 +481,17 @@ export class PortlandView {
     if (this.camera.aspect !== w / h) { this.camera.aspect = w / h; this.camera.fov = w > h ? 42 : 58; this.camera.updateProjectionMatrix(); }
     this.t += dt;
     let eye, look, tau;
-    if (this.focus) {
+    if (this.focus && this.route) {
+      // a climb: stand off the rock in front of its line, drifting a little side to side
+      const T = this.route.topo, mid = T.foot.clone().lerp(T.top, 0.5);
+      const height = Math.max(8, T.top.y - T.foot.y);
+      const d = 60 + height * 2.4, sway = Math.sin(this.t * 0.25) * d * 0.22;
+      eye = new THREE.Vector3(mid.x + T.n.x * d + T.n.z * sway, mid.y + height * 0.5 + 10, mid.z + T.n.z * d - T.n.x * sway);
+      eye.y = Math.max(eye.y, this.hAt(eye.x, eye.z) + 4);
+      look = mid;
+      tau = 1.1;
+      this.topoMat.opacity = 0.75 + 0.2 * Math.sin(this.t * 3);
+    } else if (this.focus) {
       // the picked crag's own flyby: a slow orbit out at sea in front of the face
       eye = this.orbit(this.focus, this.t, 560, 210);
       look = this.focus.view.face.clone();
@@ -325,6 +503,7 @@ export class PortlandView {
       eye.y = Math.max(eye.y, this.hAt(eye.x, eye.z) + 60);
       tau = 0.9;
     }
+    if (this.debugCam) { eye = this.debugCam.eye; look = this.debugCam.look; tau = 0.001; } // set from the console to inspect a spot
     this.camPos.lerp(eye, damp(dt, tau));
     this.camLook.lerp(look, damp(dt, tau * 0.8));
     this.camera.position.copy(this.camPos);
@@ -335,6 +514,7 @@ export class PortlandView {
     this.camera.setViewOffset(w, h, 0, Math.round(h * this.shift), w, h);
     this.sky.position.copy(this.camPos);
     for (const c of this.crags) c.beam.material.opacity = (this.focus ? (c === this.focus ? 0.75 : 0.15) : 0.5) * (0.8 + 0.2 * Math.sin(this.t * 2 + c.view.top.x));
+    this.patchLod(this.camera);
     r.render(this.scene, this.camera);
     this.renderCards(w, h);
     // labels follow their cliff tops

@@ -149,14 +149,24 @@ function cragSheet(crag, s, canClimb, ready, needMax) {
       h('button', { class: 'chip', onclick: () => { screen.crag = null; sfx.play('ui'); render(); } }, '← All crags'),
       h('span', { class: 'muted small' }, `★ ${crag.routes.reduce((a, r) => a + (s.progress[r.id]?.stars || 0), 0)} / ${crag.routes.length * 3}`)),
     h('p', { class: 'blurb' }, crag.blurb),
-    h('ol', { class: 'routes' }, ...crag.routes.map((r) => {
-      const p = s.progress[r.id];
-      const types = [...new Set(r.holds.map((x) => x.type || 'edge'))];
-      return h('li', {}, h('button', { class: 'route', disabled: !canClimb, onclick: () => startClimb(r.id) },
-        h('span', { class: 'name' }, h('span', { class: 'grade-tag' }, r.grade), r.name, h('span', { class: 'ukc' }, ukc(r.ukcStars))),
-        h('span', { class: 'meta' }, `${routeSeconds(r)} s`, typeChips(types)),
-        h('span', { class: 'best' }, stars(p?.stars || 0), p?.accuracy ? ` ${Math.round(p.accuracy * 100)}%` : '')));
-    })),
+    // climbs grouped by sector; tapping one shows its line on the rock, and Climb starts it
+    ...(crag.sectors || [{ id: null }]).map((sec) => {
+      const rs = crag.routes.filter((r) => !sec.id || r.sector === sec.id);
+      return [
+        crag.sectors?.length > 1 ? h('p', { class: 'sector' }, sec.name) : null,
+        h('ol', { class: 'routes' }, ...rs.map((r) => {
+          const p = s.progress[r.id];
+          const types = [...new Set(r.holds.map((x) => x.type || 'edge'))];
+          const on = screen.route === r.id;
+          return h('li', { class: on ? 'on' : '' },
+            h('button', { class: 'route', onclick: () => { sfx.unlock(); sfx.play('ui'); screen.route = on ? null : r.id; render(); } },
+              h('span', { class: 'name' }, h('span', { class: 'grade-tag' }, r.grade), r.name, h('span', { class: 'ukc' }, ukc(r.ukcStars))),
+              h('span', { class: 'meta' }, `${routeSeconds(r)} s`, typeChips(types)),
+              h('span', { class: 'best' }, stars(p?.stars || 0), p?.accuracy ? ` ${Math.round(p.accuracy * 100)}%` : '')),
+            on ? h('button', { class: 'btn climbgo', disabled: !canClimb, onclick: () => startClimb(r.id) }, 'Climb') : null);
+        })),
+      ];
+    }).flat(),
     !ready ? h('p', { class: 'note' }, 'Connect the scale or turn on practice to climb.') : needMax ? h('p', { class: 'note' }, 'Test or enter your max first.') : null,
     h('p', { class: 'muted small' }, crag.access),
     h('p', { class: 'credits' }, 'Names, grades and stars from the UKC logbook. Each climb here is a one-minute game version made from its grade, not the real moves.'),
@@ -173,6 +183,8 @@ const views = {
     const crag = screen.crag ? PORTLAND.find((c) => c.id === screen.crag) : null;
     if (portland) {
       portland.select(crag?.id || null);
+      if (!crag || !crag.routes.some((r) => r.id === screen.route)) screen.route = null;
+      portland.selectRoute(screen.route);
       for (const c of PORTLAND) {
         const got = c.routes.reduce((a, r) => a + (s.progress[r.id]?.stars || 0), 0);
         portland.setPinInfo(c.id, `${c.routes[0].grade}–${c.routes.at(-1).grade} · ★ ${got}/${c.routes.length * 3}`);
@@ -193,7 +205,8 @@ const views = {
     })) : null;
     if (portland) portland.setCards(cards);
     if (cardRow) requestAnimationFrame(() => cardRow.querySelector('.ccard.on')?.scrollIntoView({ inline: 'center', block: 'nearest' }));
-    if (crag) return [top, h('div', { class: 'bottom' }, cardRow, cragSheet(crag, s, canClimb, ready, needMax))];
+    // with a climb picked, the cards make way so the rock and its line have the screen
+    if (crag) return [top, h('div', { class: 'bottom' }, screen.route ? null : cardRow, cragSheet(crag, s, canClimb, ready, needMax))];
     return [
       top,
       h('div', { class: 'bottom' }, cardRow, h('section', { class: 'dock' },

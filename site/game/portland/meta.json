@@ -10,5 +10,55 @@
  "ky": 110574.0,
  "hScale": 200.0,
  "hOff": 50.0,
- "credits": "Terrain: Environment Agency LIDAR via Tilezen terrain tiles (\u00a9 Environment Agency copyright and/or database right 2015, Open Government Licence). Colour: contains modified Copernicus Sentinel data 2024."
+ "credits": "Terrain: Environment Agency LIDAR Composite DTM and first-return DSM, 1 m (\u00a9 Environment Agency copyright and/or database right 2026, Open Government Licence v3.0), with Tilezen terrain tiles beyond the survey. Colour: contains modified Copernicus Sentinel data 2024.",
+ "patches": [
+  {
+   "id": "blacknor",
+   "x0": -1389,
+   "z0": 417,
+   "nx": 261,
+   "nz": 561,
+   "step": 1.0
+  },
+  {
+   "id": "battleship",
+   "x0": -1333,
+   "z0": 1178,
+   "nx": 261,
+   "nz": 321,
+   "step": 1.0
+  },
+  {
+   "id": "wallsend",
+   "x0": -1449,
+   "z0": 2075,
+   "nx": 281,
+   "nz": 341,
+   "step": 1.0
+  },
+  {
+   "id": "coastguard",
+   "x0": -1732,
+   "z0": 2582,
+   "nx": 281,
+   "nz": 321,
+   "step": 1.0
+  },
+  {
+   "id": "cheyne",
+   "x0": -33,
+   "z0": 1377,
+   "nx": 321,
+   "nz": 321,
+   "step": 1.0
+  },
+  {
+   "id": "cuttings",
+   "x0": 958,
+   "z0": 271,
+   "nx": 321,
+   "nz": 321,
+   "step": 1.0
+  }
+ ]
 }

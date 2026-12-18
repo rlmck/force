@@ -180,4 +180,7 @@ body.map #app > .bottom { pointer-events: none; }
 .pin[hidden] { display: none; }
 .sheet { max-height: 46dvh; }
 .sheet .route { padding: 10px 12px; }
+.sheet .sector { margin: 6px 0 -2px; font: 700 13px 'Barlow Condensed', sans-serif; letter-spacing: 0.12em; text-transform: uppercase; color: rgba(244,239,230,0.6); }
+.sheet .routes li.on .route { border-color: #ffb21e; background: rgba(255,178,30,0.1); }
+.sheet .climbgo { width: 100%; margin-top: 6px; }
 .sheet .route .name { font-size: 19px; }

@@ -8,6 +8,8 @@
 //   https://www.ukclimbing.com/logbook/crag.php?id=276 (The Cuttings), id=262 (Blacknor South),
 //   id=275 (Cheyne Weares), id=264 (Battleship), id=268 (Wallsend South), id=269 (Coastguard North)
 //   https://services.thebmc.co.uk/modules/RAD/View.aspx?id=299, 1824, 296, 1002, 882, 2305
+//   https://www.ukclimbing.com/logbook/crags/blacknor_beach-21718 (Fallen Slab Arête, 3a ★★★)
+// An entry either lists `sectors`, each with its own climbs and position, or is one sector itself.
 
 export const PORTLAND_CRAGS = Object.freeze([
   {
@@ -17,10 +19,17 @@ export const PORTLAND_CRAGS = Object.freeze([
     climbs: [['Jam', '4c', 2], ['Quality Family Day', '4c', 2], ['Chips with Everything', '5a', 1], ['Chalkie and the Hex 5', '5c', 2], ['Two Fingers', '6a', 2], ['Consommé', '6a+', 2]],
   },
   {
-    id: 'blacknor-south', name: 'Blacknor South', lat: 50.5385, lon: -2.4542, faces: 'west', style: 'slab',
-    blurb: 'West Cliffs slabs and walls over the sea, with the sun on them all afternoon.',
+    // an area of several sectors: each climb belongs to one, and sits on that sector's real rock
+    id: 'blacknor', name: 'Blacknor', lat: 50.5397, lon: -2.4548, faces: 'west', style: 'slab',
+    blurb: 'The long run of the West Cliffs above Weston: slabs and walls over the sea, sun all afternoon.',
     access: 'Rockfall in 2023: check the cliff above you. Approach from the quarry above.',
-    climbs: [['Fallen Slab Arête', '3', 3], ['Six Good Biceps', '4c', 2], ['Do Ixtlan', '4c', 1], ['It\'s My Life', '5a', 1], ['Well Done Poppet', '5a', 1], ['Talk', '6a+', 2]],
+    sectors: [
+      // the huge tilted slab on the shore at Blacknor Beach; position found in the 1 m LIDAR (SY 67871 71312)
+      { id: 'blacknor-beach', name: 'Blacknor Beach · Fallen Slab', lat: 50.54069, lon: -2.45476, style: 'slab', spot: true,
+        climbs: [['Fallen Slab Arête', '3a', 3]] },
+      { id: 'blacknor-south', name: 'Blacknor South', lat: 50.5385, lon: -2.4542, style: 'slab',
+        climbs: [['Six Good Biceps', '4c', 2], ['Do Ixtlan', '4c', 1], ['It\'s My Life', '5a', 1], ['Well Done Poppet', '5a', 1], ['Talk', '6a+', 2]] },
+    ],
   },
   {
     id: 'cheyne', name: 'Cheyne Weares', lat: 50.5321, lon: -2.4352, faces: 'east', style: 'slab',

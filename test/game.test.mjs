@@ -245,4 +245,11 @@ test('portland: real crags, climbs made from grade, about a minute, harder grade
   assert.ok(!climbFromGrade('y', '4c', 'wall').some((h) => h.type === 'dyno'));
   assert.equal(gradeLevel('3'), 0);
   assert.deepEqual(climbFromGrade('same', '6a', 'slab'), climbFromGrade('same', '6a', 'slab'));
+  // areas hold sectors; route ids are per sector
+  const blacknor = PORTLAND.find((c) => c.id === 'blacknor');
+  assert.ok(blacknor.sectors.length >= 2);
+  const fs = blacknor.routes.find((r) => r.name === 'Fallen Slab Arête');
+  assert.equal(fs.id, 'blacknor-beach-1');
+  assert.equal(fs.sector, 'blacknor-beach');
+  assert.equal(cragOf('blacknor-south-1').id, 'blacknor');
 });
