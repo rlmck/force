@@ -10,7 +10,7 @@
  "ky": 110574.0,
  "hScale": 200.0,
  "hOff": 50.0,
- "credits": "Terrain: Environment Agency LIDAR Composite DTM and first-return DSM, 1 m (\u00a9 Environment Agency copyright and/or database right 2026, Open Government Licence v3.0), with Tilezen terrain tiles beyond the survey. Colour: contains modified Copernicus Sentinel data 2024.",
+ "credits": "Terrain: Environment Agency LIDAR Composite DTM and first-return DSM, 1 m (\u00a9 Environment Agency copyright and/or database right 2026, Open Government Licence v3.0), with Tilezen terrain tiles beyond the survey. Colour: Environment Agency Vertical Aerial Photography 2014 (\u00a9 Environment Agency copyright and/or database right 2014, OGL v3) and contains modified Copernicus Sentinel data 2024.",
  "patches": [
   {
    "id": "blacknor",
@@ -73,7 +73,7 @@
   {
    "id": "E367_N068",
    "n": 501,
-   "hi": false,
+   "hi": true,
    "ax": [
     -2111.2379,
     1.9954,
@@ -88,7 +88,7 @@
   {
    "id": "E367_N069",
    "n": 501,
-   "hi": false,
+   "hi": true,
    "ax": [
     -2117.5182,
     1.9958,
@@ -103,7 +103,7 @@
   {
    "id": "E367_N070",
    "n": 501,
-   "hi": false,
+   "hi": true,
    "ax": [
     -2123.8018,
     1.9962,
@@ -118,7 +118,7 @@
   {
    "id": "E367_N071",
    "n": 501,
-   "hi": false,
+   "hi": true,
    "ax": [
     -2130.0885,
     1.9965,
@@ -133,7 +133,7 @@
   {
    "id": "E367_N073",
    "n": 501,
-   "hi": false,
+   "hi": true,
    "ax": [
     -2142.6716,
     1.9973,
@@ -148,7 +148,7 @@
   {
    "id": "E367_N074",
    "n": 501,
-   "hi": false,
+   "hi": true,
    "ax": [
     -2148.968,
     1.9977,
@@ -163,7 +163,7 @@
   {
    "id": "E368_N068",
    "n": 501,
-   "hi": false,
+   "hi": true,
    "ax": [
     -1113.444,
     1.9954,
@@ -178,7 +178,7 @@
   {
    "id": "E368_N069",
    "n": 501,
-   "hi": false,
+   "hi": true,
    "ax": [
     -1119.5348,
     1.9958,
@@ -193,7 +193,7 @@
   {
    "id": "E368_N070",
    "n": 501,
-   "hi": false,
+   "hi": true,
    "ax": [
     -1125.6286,
     1.9962,
@@ -208,7 +208,7 @@
   {
    "id": "E368_N071",
    "n": 501,
-   "hi": false,
+   "hi": true,
    "ax": [
     -1131.7255,
     1.9965,
@@ -223,7 +223,7 @@
   {
    "id": "E368_N072",
    "n": 501,
-   "hi": false,
+   "hi": true,
    "ax": [
     -1137.8255,
     1.9969,
@@ -238,7 +238,7 @@
   {
    "id": "E368_N073",
    "n": 501,
-   "hi": false,
+   "hi": true,
    "ax": [
     -1143.9286,
     1.9973,
@@ -253,7 +253,7 @@
   {
    "id": "E368_N074",
    "n": 501,
-   "hi": false,
+   "hi": true,
    "ax": [
     -1150.0349,
     1.9977,
@@ -328,7 +328,7 @@
   {
    "id": "E369_N073",
    "n": 501,
-   "hi": false,
+   "hi": true,
    "ax": [
     -145.1826,
     1.9973,
