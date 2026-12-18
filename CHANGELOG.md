@@ -2,6 +2,10 @@
 
 `APP_VERSION` (core.js) and `package.json` follow the release. `VERSION` in `site/sw.js` gets a `-n` suffix that is bumped on every deploy.
 
+## 1.18.2 (sw `force-1.18.2-1`)
+
+- **No glued-on holds on real rock**: on a Portland climb the hand and footholds are now shallow lips and edges in the same stone as the face, barely proud of it, with chalk marks where hands have been. The next-hold glow is fainter. The made-up crag keeps its coloured holds.
+
 ## 1.18.1 (sw `force-1.18.1-1`)
 
 - **Fallen Slab in the right place, at last**: the big fallen slab right on the shore at the foot of the landslip, its face to the sea (SY 67944 71864, a block standing ~16 m proud of the boulders in the LIDAR), placed from Ross's aerial screenshots. Fallen Slab Arête runs up its left edge, about 20 m. Sectors can now set `shift` (metres along the face) and `maxH` (so a line on a boulder doesn't run on up the slope behind it).
