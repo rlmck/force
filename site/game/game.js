@@ -220,7 +220,7 @@ const views = {
         screen.entering ? maxForm() : null,
         !support.ok && input.mode === 'none' ? h('p', { class: 'note' }, support.iOS ? 'iPhone browsers cannot read Bluetooth scales. You can still practise by touch.' : 'To use the scale, open this in Chrome on Android with chrome://flags/#enable-experimental-web-platform-features turned on.') : null,
         !ready ? h('p', { class: 'note' }, 'Connect the scale or turn on practice to climb.') : needMax ? h('p', { class: 'note' }, 'Test or enter your max first. Every target is a % of it.') : null,
-        h('p', { class: 'credits' }, h('a', { href: '../' }, '← Force'), ' · Not medical advice. Terrain © Environment Agency (OGL) · Imagery: Copernicus Sentinel-2 (2024) · Routes: UKC logbook'))),
+        h('p', { class: 'credits' }, h('a', { href: '../' }, '← Force'), ' · Not medical advice. Terrain © Environment Agency (OGL) · Aerial photos © Environment Agency 2014 (OGL), Copernicus Sentinel-2 (2024) · Routes: UKC logbook'))),
     ];
   },
 

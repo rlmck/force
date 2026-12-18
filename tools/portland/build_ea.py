@@ -143,6 +143,8 @@ class Photos:
                 c = (E[m] - e * 1000) * px - 0.5
                 r = ((n + 1) * 1000 - N[m]) * px - 0.5
                 out[m] = np.stack([nd.map_coordinates(img[..., ch], [r, c], order=1, mode='nearest') for ch in range(3)], -1)
+        # black inside a tile is no data (outside the flight), not ground
+        out[out.max(-1) < 0.03] = np.nan
         return out
 
 
@@ -249,23 +251,29 @@ def main(raw):
             # colour at 2 m (a stand-in until the aerial photos are in)
             CX = ax[0] + ax[1] * ii / 2 + ax[2] * jj / 2; CZ = az[0] + az[1] * ii / 2 + az[2] * jj / 2
             col = bake(H, 2.0, CX, CZ, sat, meta, e * 100 + n)
+            hi = False
             if photos.dirs:
                 # the tile's colour from the photos: 1 m (1024 px) always, 50 cm (2048 px) for close up
+                # where the photos reach (the 2014 flight stops at about E369)
                 for size, suffix, q in ((1024, '', 84), (2048, '-hi', 82)):
                     u = (np.arange(size) + 0.5) * (1000.0 / size)
                     UE, UN = np.meshgrid(e * 1000 + u, (n + 1) * 1000 - u)
                     ph = photos.sample(UE, UN)
+                    if suffix and not hi:
+                        continue
+                    hi = hi or bool((~np.isnan(ph[..., 0])).mean() > 0.02)
                     Hs = nd.zoom(H, size / H.shape[0], order=1)
                     base = nd.zoom(col, (size / col.shape[0], size / col.shape[1], 1), order=1)
                     out = with_photo(base, ph, Hs)
                     Image.fromarray((np.clip(out, 0, 1) * 255).astype(np.uint8)).save(os.path.join(OUT, 't', tid + suffix + '.jpg'), quality=q)
             else:
                 Image.fromarray((np.clip(col, 0, 1) * 255).astype(np.uint8)).save(os.path.join(OUT, 't', tid + '.jpg'), quality=82)
-            tiles.append({'id': tid, 'n': TN, 'hi': bool(photos.dirs), 'ax': [round(v, 4) for v in ax], 'az': [round(v, 4) for v in az]})
+            tiles.append({'id': tid, 'n': TN, 'hi': hi, 'ax': [round(v, 4) for v in ax], 'az': [round(v, 4) for v in az]})
     meta['tiles'] = tiles
     meta['patches'] = patches
     meta['credits'] = ('Terrain: Environment Agency LIDAR Composite DTM and first-return DSM, 1 m (© Environment Agency copyright and/or database right 2026, '
-                       'Open Government Licence v3.0), with Tilezen terrain tiles beyond the survey. Colour: contains modified Copernicus Sentinel data 2024.')
+                       'Open Government Licence v3.0), with Tilezen terrain tiles beyond the survey. Colour: Environment Agency Vertical Aerial Photography 2014 (© Environment Agency copyright and/or database right 2014, OGL v3) '
+                       'and contains modified Copernicus Sentinel data 2024.')
     json.dump(meta, open(os.path.join(OUT, 'meta.json'), 'w'), indent=1)
 
 

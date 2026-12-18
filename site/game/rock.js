@@ -11,6 +11,7 @@ export const CLIP = { m: { value: new THREE.Matrix4() }, box: { value: new THREE
 export function rockMaterial({ map = null, vertexColors = false, toWorld = null, bump = 0 } = {}) {
   const mat = new THREE.MeshStandardMaterial({ map, vertexColors, roughness: 0.93, metalness: 0 });
   const toW = { value: toWorld || new THREE.Matrix4() };
+  mat.customProgramCacheKey = () => (map ? 'rock-photo' : 'rock');
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uClipM = CLIP.m;
     sh.uniforms.uClipBox = CLIP.box;
@@ -31,7 +32,8 @@ export function rockMaterial({ map = null, vertexColors = false, toWorld = null,
       .replace('#include <map_fragment>', `#include <map_fragment>
         // vertical faces get bedding and vertical streaks from world position, since the
         // colour texture is a top-down bake and stretches down a wall
-        float wall = 1.0 - smoothstep(0.35, 0.7, vWNorm.y);
+        // (with a photo under it, only the near-vertical gets made-up stone: the photo is the truth)
+        float wall = 1.0 - smoothstep(${map ? '0.3, 0.6' : '0.35, 0.7'}, vWNorm.y);
         vec2 fp = vec2(vWPos.x + vWPos.z * 0.7, vWPos.y);
         // Portland stone beds: layers 0.6 to 2 m thick, each its own shade, with a dark seam between
         float wob = vn(fp * vec2(0.06, 0.0)) * 1.6 + vn(fp * vec2(0.4, 0.0)) * 0.25;
