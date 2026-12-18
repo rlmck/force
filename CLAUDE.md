@@ -24,7 +24,7 @@ node tools/sim-rehab.mjs 1 8 1,1,2    # headless rehab session: seed, target kg,
 node tools/sim-warmup.mjs 1 50        # headless warm-up: seed, simulated max kg
 node tools/sim-strength.mjs 1 1 20 LR  # headless 3-6-9 ladder session: seed, session 1–8, load kg, LR or B
 node tools/serve.mjs                  # serves site/ at http://localhost:5173/ (Web Bluetooth works on localhost)
-# game: http://localhost:5173/game/ (?sim=1&route=q1 plays a route by itself)
+# game: http://localhost:5173/game/ (?sim=1&route=q1 plays a route by itself; ?all=1 unlocks every route)
 node tools/make-icons.mjs             # regenerate site/icons/*
 ```
 

@@ -1,7 +1,7 @@
 // Force Routes: screens, input and the frame loop. Rules live in rules.js, drawing in draw.js.
 import { source, detectSupport, now } from '../js/source.js';
 import { h } from '../js/ui.js';
-import { CRAGS, findRoute, routeGrade, newRun, step, result, calibrateMax, unlocked, record, WARMUP, pilot, phaseAt, duration, TUNING } from './rules.js';
+import { CRAGS, HOLD_TYPES, findRoute, routeGrade, routeSeconds, newRun, step, result, calibrateMax, unlocked, record, WARMUP, pilot, phaseAt, duration, thisWeeksRoute, weekEndsIn, TUNING } from './rules.js';
 import { Scene, layout } from './draw.js';
 import * as sfx from './sfx.js';
 
@@ -24,6 +24,7 @@ sfx.setMuted(!!save.get().muted);
 // ---- input: the scale, practice (finger drag) or demo (?sim=1) -----------------------------------------
 const support = detectSupport();
 const params = new URLSearchParams(location.search);
+const ALL_OPEN = params.get('all') === '1'; // design testing: every route unlocked
 const input = {
   mode: params.get('sim') === '1' ? 'demo' : 'none', // none | scale | practice | demo
   practiceMax: 40,
@@ -82,6 +83,24 @@ function render() {
 
 const stars = (n, total = 3, cls = '') => h('span', { class: `stars ${cls}`, 'aria-label': `${n} of ${total} stars` }, ...Array.from({ length: total }, (_, i) => h('span', { class: i < n ? 'on' : '' }, '★')));
 const dots = (n) => h('span', { class: 'grade', 'aria-label': `Grade ${n} of 5` }, ...Array.from({ length: 5 }, (_, i) => h('i', { class: i < n ? 'on' : '' })));
+const typeChips = (types) => h('span', { class: 'types' }, ...types.filter((t) => t !== 'edge').map((t) => h('i', { class: `t-${t}`, title: HOLD_TYPES[t].blurb }, HOLD_TYPES[t].label)));
+
+function weeklyCard(s, canClimb) {
+  const r = thisWeeksRoute();
+  const best = s.progress[r.id];
+  const days = Math.ceil(weekEndsIn(new Date()) / 86400000);
+  const types = [...new Set(r.holds.map((x) => x.type || 'edge'))];
+  return h('section', { class: 'weekly' },
+    h('div', { class: 'weekly-top' },
+      h('p', { class: 'kicker' }, `Week ${r.weekly.week} route`),
+      h('span', { class: 'muted small' }, days <= 1 ? 'New route tomorrow' : `New route in ${days} days`)),
+    h('h2', {}, r.name),
+    h('p', { class: 'meta' }, dots(routeGrade(r)), ` ${r.holds.length} holds · ${routeSeconds(r)} s `, typeChips(types)),
+    h('div', { class: 'row' },
+      h('button', { class: 'btn', disabled: !canClimb, onclick: () => startClimb(r.id) }, best ? 'Climb again' : 'Climb it'),
+      best ? h('span', { class: 'best' }, stars(best.stars), ` Best ${best.score} · ${Math.round(best.accuracy * 100)}%`) : h('span', { class: 'muted small' }, 'Same route for everyone this week.')));
+}
+
 const kg = (x) => (x == null ? '—' : `${x.toFixed(1)} kg`);
 
 function inputBar() {
@@ -126,16 +145,17 @@ const views = {
           h('button', { class: 'btn', disabled: input.mode !== 'scale', onclick: () => go('warmup', { i: 0, t0: null }) }, 'Test max'),
           h('button', { class: 'btn ghost', onclick: enterMax }, 'Enter')),
         screen.entering ? maxForm() : null),
+      weeklyCard(s, ready && !needMax),
       ...CRAGS.map((crag) => {
-        const open = unlocked(s.progress, crag);
+        const open = ALL_OPEN ? new Set(crag.routes.map((r) => r.id)) : unlocked(s.progress, crag);
         const got = crag.routes.reduce((a, r) => a + (s.progress[r.id]?.stars || 0), 0);
         return h('section', { class: 'crag' },
           h('div', { class: 'crag-head' }, h('h2', {}, crag.name), h('span', { class: 'muted' }, `★ ${got} / ${crag.routes.length * 3}`)),
           h('p', { class: 'muted' }, crag.blurb),
-          h('ol', { class: 'routes' }, ...crag.routes.map((r) => {
+          h('ol', { class: 'routes' }, ...crag.routes.map((r, i) => {
             const p = s.progress[r.id];
             const locked = !open.has(r.id);
-            const secs = r.holds.reduce((a, x) => a + x.secs, 0);
+            const types = [...new Set(r.holds.map((x) => x.type || 'edge'))];
             return h('li', {},
               h('button', {
                 class: `route ${locked ? 'locked' : ''}`,
@@ -143,8 +163,8 @@ const views = {
                 onclick: () => startClimb(r.id),
               },
               h('span', { class: 'name' }, r.name),
-              h('span', { class: 'meta' }, dots(routeGrade(r)), `${r.holds.length} holds · ${secs} s`),
-              locked ? h('span', { class: 'lock' }, '🔒 Star the last route') : h('span', { class: 'best' }, stars(p?.stars || 0), p?.accuracy ? ` ${Math.round(p.accuracy * 100)}%` : '')));
+              h('span', { class: 'meta' }, dots(routeGrade(r)), `${r.holds.length} holds · ${routeSeconds(r)} s`, typeChips(types)),
+              locked ? h('span', { class: 'lock' }, i === 0 ? '🔒 Star the last crag' : '🔒 Star the last route') : h('span', { class: 'best' }, stars(p?.stars || 0), p?.accuracy ? ` ${Math.round(p.accuracy * 100)}%` : '')));
           })));
       }),
       !ready ? h('p', { class: 'note' }, 'Connect the scale or turn on practice to climb.') : needMax ? h('p', { class: 'note' }, 'Test or enter your max first. Every target is a % of it.') : null,
@@ -192,11 +212,13 @@ const views = {
     const { res, route } = screen;
     const s = save.get();
     const crag = CRAGS.find((c) => c.routes.some((r) => r.id === route.id));
-    const idx = crag.routes.findIndex((r) => r.id === route.id);
-    const next = crag.routes[idx + 1];
-    const nextOpen = next && unlocked(s.progress, crag).has(next.id);
+    const idx = crag ? crag.routes.findIndex((r) => r.id === route.id) : -1;
+    const next = crag ? crag.routes[idx + 1] || CRAGS[CRAGS.indexOf(crag) + 1]?.routes[0] : null;
+    const nextCrag = next && CRAGS.find((c) => c.routes.includes(next));
+    const nextOpen = next && (ALL_OPEN || unlocked(s.progress, nextCrag).has(next.id));
+    const best = s.progress[route.id];
     return h('section', { class: 'result' },
-      h('p', { class: 'kicker' }, route.name),
+      h('p', { class: 'kicker' }, route.weekly ? `Week ${route.weekly.week} · ${route.name}` : route.name),
       h('h1', { class: 'huge' }, res.fell ? 'Fell off' : 'Topped out'),
       stars(res.stars, 3, 'big reveal'),
       h('div', { class: 'stats' },
@@ -207,10 +229,12 @@ const views = {
         const a = i < res.reached ? res.holds[i] : null;
         return h('div', { class: 'hb' },
           h('div', { class: 'bar' }, h('i', { style: { height: `${Math.round((a ?? 0) * 100)}%` }, class: a >= 0.88 ? 'clean' : a >= 0.6 ? 'ok' : 'low' })),
-          h('span', {}, `${Math.round(x.from * 100)}${x.to != null && x.to !== x.from ? `→${Math.round(x.to * 100)}` : ''}%`));
+          h('span', { class: `t-${x.type || 'edge'}` }, x.type === 'match' ? `=${x.ref + 1}` : `${Math.round(x.from * 100)}${x.to != null && x.to !== x.from ? `→${Math.round(x.to * 100)}` : ''}%`));
       })),
       res.newMax && input.mode === 'scale' ? h('div', { class: 'note' }, `You held ${Math.round(res.peak * 100)}% of your max for a second. Your max is probably higher.`,
         h('button', { class: 'btn small', onclick: () => { save.set({ max: { kg: save.get().max.kg * res.peak, at: Date.now(), source: 'climb' } }); render(); } }, `Use ${kg(save.get().max.kg * res.peak)}`)) : null,
+      route.weekly && best && input.mode === 'scale' ? h('p', { class: 'muted' }, `Your best this week: ${best.score}.`) : null,
+      input.mode !== 'scale' ? h('p', { class: 'muted small' }, 'Practice climbs don’t count for stars or bests.') : null,
       res.fell ? h('p', { class: 'muted' }, res.reached ? `You came off on hold ${res.reached}. Stay in the band and your grip comes back.` : 'You came off before the first hold.') : null,
       h('div', { class: 'row center' },
         h('button', { class: 'btn', onclick: () => startClimb(route.id) }, 'Climb again'),
@@ -249,7 +273,8 @@ function startClimb(id) {
   sfx.unlock();
   keepAwake(true);
   // "hands off" for 1.5 s so the scale zeroes on nothing, then the route clock starts on the start jug
-  climb = { route, run: newRun(route), scene: new Scene(route), handsOffUntil: now() + 1.5, zeroed: false, samples: [], lastT: null, f: 0, lastTick: null };
+  const run = newRun(route);
+  climb = { route, run, scene: new Scene(route, run), handsOffUntil: now() + 1.5, zeroed: false, samples: [], lastT: null, f: 0, lastTick: null };
   go('climb');
 }
 
@@ -300,6 +325,7 @@ function climbFrame(t, dt) {
         else if (e.type === 'hold') sfx.play('hold');
         else if (e.type === 'rest') sfx.play('rest');
         else if (e.type === 'lock') sfx.play('lock');
+        else if (e.type === 'stick') sfx.play('stick');
         else if (e.type === 'slip') sfx.play('slip');
         else if (e.type === 'holdDone') sfx.play('holdDone', e.accuracy);
         else if (e.type === 'fell') sfx.play('fell');
@@ -308,7 +334,7 @@ function climbFrame(t, dt) {
       }
       // a low pulse every half second while you're out of the band, so you can hear it without looking
       const ph = phaseAt(run.tl, run.t);
-      if (ph.kind === 'hold' && !run.inBand && run.t - ph.start > TUNING.settle && (climb.lastWarn == null || run.t - climb.lastWarn > 0.5)) { climb.lastWarn = run.t; sfx.play('warn'); }
+      if (ph.kind === 'hold' && !ph.hidden && ph.type !== 'dyno' && !run.inBand && run.t - ph.start > TUNING.settle && (climb.lastWarn == null || run.t - climb.lastWarn > 0.5)) { climb.lastWarn = run.t; sfx.play('warn'); }
       if (run.done) finishClimb();
     }
   }

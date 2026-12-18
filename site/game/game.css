@@ -102,3 +102,17 @@ h1, h2, p { margin: 0; }
 .hb i.low { background: var(--danger); }
 @keyframes grow { from { transform: scaleY(0); } }
 @media (prefers-reduced-motion: reduce) { .stars.reveal span, .hb i { animation: none; } }
+
+.weekly { background: radial-gradient(120% 140% at 100% 0%, #3a2a0b 0%, var(--surface) 55%); border: 1px solid #5a4214; border-radius: 22px; padding: 18px; display: flex; flex-direction: column; gap: 8px; }
+.weekly-top { display: flex; justify-content: space-between; align-items: baseline; }
+.weekly h2 { font: 700 40px/1 var(--display); }
+.weekly .meta { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; color: var(--muted); font-size: 14px; }
+.weekly .best { font: 600 18px/1 var(--display); color: var(--muted); }
+.types { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.types i { font: 600 12px/1 var(--display); font-style: normal; letter-spacing: 0.06em; text-transform: uppercase; padding: 3px 6px; border-radius: 6px; background: var(--surface-2); }
+.t-crimp { color: #ff5d6c; }
+.t-sloper { color: #62d69e; }
+.t-blind { color: #b38cff; }
+.t-dyno { color: #ffd23d; }
+.t-match { color: #5fd4d8; }
+.route .meta { flex-wrap: wrap; }
