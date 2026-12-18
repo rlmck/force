@@ -11,7 +11,7 @@ Read these before changing the matching area:
 | [PROTOCOL.md](PROTOCOL.md) | How the scale's BLE adverts are decoded |
 | [BACKLOG.md](BACKLOG.md) | Known bugs, open questions and things to check on the real scale |
 | [CHANGELOG.md](CHANGELOG.md) | What changed in each release |
-| [site/game/rules.js](site/game/rules.js) | Force Routes, the climbing game at `/game/`. Its rules are pure and tested in `test/game.test.mjs`; it reuses `source.js` for the scale |
+| [site/game/rules.js](site/game/rules.js) | Force Routes, the climbing game at `/game/`. Its rules are pure and tested in `test/game.test.mjs`; it reuses `source.js` for the scale. The 3D climb is `world3d.js` (three.js); `draw.js` is the 2D fallback |
 
 ## Commands
 
@@ -32,7 +32,7 @@ CI (`.github/workflows/pages.yml`) runs `npm test`, `sim-cf 1`, `sim-rehab 1` an
 
 ## Ground rules
 
-- **No build step and no dependencies.** `site/` is served as-is: plain ES modules, no framework, no bundler. Don't add npm packages.
+- **No build step and no dependencies.** `site/` is served as-is: plain ES modules, no framework, no bundler. Don't add npm packages. The one exception is three.js for the game's 3D climb, copied as files into `site/game/vendor/` (Ross agreed, 18 Dec 2026); don't add more.
 - **All maths lives in `site/js/core.js` as pure functions** (the game's rules live in `site/game/rules.js`, also pure) with no DOM or browser APIs, so Node can test it. Screens call into it. New analysis means a new tested function in `core.js`, not logic in a screen.
 - **METHODS.md is the spec.** If you change a threshold, rule or default in `core.js`, update METHODS.md in the same change, and the other way round.
 - **Rehab numbers come from the book or are marked Inferred.** Every number is in the frozen `REHAB_DEFAULTS`. Values from *The Rock Climber's Training Manual* carry a page reference. Judgement calls are labelled **Inferred** in METHODS.md and listed in `REHAB_INFERRED` (min/max/step) so Settings can change them. Never present an Inferred value as the book's. Keep the "not medical advice" framing and the safety text.

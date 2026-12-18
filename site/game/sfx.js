@@ -60,6 +60,7 @@ const SOUNDS = {
   newMax: (at) => [NOTES.G5, NOTES.C6, NOTES.G6].forEach((f, i) => tone(at + i * 0.07, { freq: f, dur: 0.25, type: 'square', gain: 0.1 })),
   stick: (at) => { tone(at, { freq: 440, to: 1760, dur: 0.18, type: 'square', gain: 0.1 }); bell(at + 0.12, NOTES.G6, 0.2, 0.7); },
   flow: (at, n = 1) => [0, 0.07, 0.14].forEach((d, i) => bell(at + d, [NOTES.E6, NOTES.G6, NOTES.C6 * 2][i] * Math.pow(2, (n - 1) / 12 * 2), 0.12, 0.6)),
+  clip: (at) => { tone(at, { freq: 2400, dur: 0.03, type: 'square', gain: 0.06 }); tone(at + 0.05, { freq: 3100, dur: 0.04, type: 'square', gain: 0.07 }); },
   ui: (at) => tone(at, { freq: 1200, dur: 0.04, gain: 0.08 }),
 };
 
