@@ -20,6 +20,67 @@ async function pixels(url) {
   return g.getImageData(0, 0, bmp.width, bmp.height).data;
 }
 
+// Terrain with a top-down colour map; steep faces get Portland stone (bedding, streaks, lichen)
+// from world position instead, since a top-down picture stretches down a wall.
+function rockMaterial(map) {
+  const mat = new THREE.MeshStandardMaterial({ map, roughness: 0.93, metalness: 0 });
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos; varying vec3 vWNorm;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vWNorm = normalize(mat3(modelMatrix) * objectNormal);');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+        varying vec3 vWPos; varying vec3 vWNorm;
+        float h21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float vn(vec2 p) { vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(mix(h21(i), h21(i + vec2(1, 0)), u.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), u.x), u.y); }`)
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        // vertical faces get bedding and vertical streaks from world position, since the
+        // colour texture is a top-down bake and stretches down a wall
+        float wall = 1.0 - smoothstep(0.35, 0.7, vWNorm.y);
+        vec2 fp = vec2(vWPos.x + vWPos.z * 0.7, vWPos.y);
+        // Portland stone beds: layers 0.6 to 2 m thick, each its own shade, with a dark seam between
+        float wob = vn(fp * vec2(0.06, 0.0)) * 1.6 + vn(fp * vec2(0.4, 0.0)) * 0.25;
+        float ly = (vWPos.y + wob) / (1.1 + 0.9 * vn(vec2(fp.x * 0.01, 2.0)));
+        float layer = floor(ly), f = fract(ly);
+        float tone = h21(vec2(layer, 3.7));
+        float seam = 1.0 - smoothstep(0.0, 0.07, f) * smoothstep(1.0, 0.93, f);
+        // rain streaks of grey weathering down the face, and blotchy patina
+        float streak = smoothstep(0.35, 0.75, vn(vec2(fp.x * 0.45, fp.y * 0.03 + vn(fp * 0.15) * 0.6)));
+        float blotch = vn(fp * 0.35) * 0.6 + vn(fp * 1.1) * 0.4;
+        float grain = vn(fp * 2.5) * 0.5 + vn(fp * 9.0) * 0.5;
+        vec3 stone = mix(vec3(0.86, 0.82, 0.74), vec3(0.70, 0.69, 0.66), tone) * (0.86 + 0.18 * grain);
+        stone *= (1.0 - 0.16 * seam * smoothstep(0.3, 0.7, vn(fp * vec2(0.25, 1.0)))) * (0.7 + 0.5 * blotch);
+        stone = mix(stone, vec3(0.36, 0.36, 0.35), streak * 0.62);
+        stone = mix(stone, vec3(0.78, 0.55, 0.26), smoothstep(0.82, 0.95, vn(fp * 1.3 + 7.0)) * 0.35); // lichen
+        diffuseColor.rgb = mix(diffuseColor.rgb, stone, wall * 0.9);`);
+  };
+  return mat;
+}
+
+// Water: small waves in the normal from world position and time, so the sun glints and the sky
+// reflection breaks up, and a pale band of surf where the sea meets the rock (from the terrain
+// height under the water, sampled in the vertex colour's alpha would be nicer; here it's depth).
+function waterMaterial(mat, view) {
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uTime = view.timeU || (view.timeU = { value: 0 });
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+        varying vec3 vWPos; uniform float uTime;
+        vec2 wave(vec2 p, vec2 d, float k, float sp) { float ph = dot(p, d) * k + uTime * sp; return d * cos(ph) * k; }`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        vec2 p = vWPos.xz;
+        vec2 g = wave(p, normalize(vec2(1.0, 0.35)), 0.09, 1.3) * 0.5 + wave(p, normalize(vec2(-0.4, 1.0)), 0.21, 1.9) * 0.25
+               + wave(p, normalize(vec2(0.8, -0.6)), 0.55, 2.7) * 0.08 + wave(p, normalize(vec2(-0.9, -0.2)), 1.3, 3.6) * 0.03;
+        float fade = 1.0 - smoothstep(300.0, 4000.0, length(vWPos - cameraPosition));
+        normal = normalize((viewMatrix * vec4(normalize(vec3(-g.x * fade, 1.0, -g.y * fade)), 0.0)).xyz);`);
+  };
+  return mat;
+}
+
 export class PortlandView {
   constructor(crags) {
     this.crags = crags;
@@ -51,8 +112,18 @@ export class PortlandView {
       for (let i = 0; i < h.length; i++) h[i] = (px[i * 4] * 256 + px[i * 4 + 1]) / meta.hScale - meta.hOff;
       return { ...pm, h, x1: pm.x0 + (pm.nx - 1) * pm.step, z1: pm.z0 + (pm.nz - 1) * pm.step };
     }));
+    // the LIDAR area in 1 km tiles of 2 m heights (build_ea.py), streamed with distance LOD
+    this.tiles = await Promise.all((meta.tiles || []).map(async (tm) => {
+      const px = await pixels(base + `t/${tm.id}.png`);
+      const n = tm.n, h = new Float32Array(n * n);
+      for (let i = 0; i < h.length; i++) h[i] = (px[i * 4] * 256 + px[i * 4 + 1]) / meta.hScale - meta.hOff;
+      const [ax, bx, cx] = tm.ax, [az, bz, cz] = tm.az, det = bx * cz - cx * bz;
+      // inverse of the affine (i, j) -> (x, z), for looking heights up
+      return { ...tm, h, inv: (x, z) => { const dx = x - ax, dz = z - az; return [(cz * dx - cx * dz) / det, (-bz * dx + bx * dz) / det]; } };
+    }));
     this.buildTerrain(H, cp);
     this.buildPatches(base);
+    this.buildTiles(base);
     this.buildSky();
     this.buildLandmarks();
     this.placeCrags();
@@ -68,6 +139,12 @@ export class PortlandView {
       if (x < p.x0 || x > p.x1 || z < p.z0 || z > p.z1) continue;
       const gx = Math.min((x - p.x0) / p.step, p.nx - 1.001), gz = Math.min((z - p.z0) / p.step, p.nz - 1.001);
       const i = Math.floor(gx), j = Math.floor(gz), fx = gx - i, fz = gz - j, H = p.h, n = p.nx;
+      return (H[j * n + i] * (1 - fx) + H[j * n + i + 1] * fx) * (1 - fz) + (H[(j + 1) * n + i] * (1 - fx) + H[(j + 1) * n + i + 1] * fx) * fz;
+    }
+    for (const t of this.tiles || []) {
+      const [gi, gj] = t.inv(x, z), n = t.n;
+      if (gi < 0 || gj < 0 || gi > n - 1 || gj > n - 1) continue;
+      const i = Math.min(Math.floor(gi), n - 2), j = Math.min(Math.floor(gj), n - 2), fx = gi - i, fz = gj - j, H = t.h;
       return (H[j * n + i] * (1 - fx) + H[j * n + i + 1] * fx) * (1 - fz) + (H[(j + 1) * n + i] * (1 - fx) + H[(j + 1) * n + i + 1] * fx) * fz;
     }
     const m = this.meta;
@@ -90,6 +167,7 @@ export class PortlandView {
         // leave a hole where a 1 m patch takes over (the patch's outer 15 m matches this grid)
         const cx = x0 + (i + 0.5) * step, cz = z0 + (j + 0.5) * step;
         if (this.patches.some((p) => cx > p.x0 + 6 && cx < p.x1 - 6 && cz > p.z0 + 6 && cz < p.z1 - 6)) continue;
+        if (this.tiles.some((t) => { const [a, b] = t.inv(cx, cz); return a > 2 && b > 2 && a < t.n - 3 && b < t.n - 3; })) continue;
         cells.push(j * nx + i);
         for (const k of [j * nx + i, j * nx + i + 1, (j + 1) * nx + i, (j + 1) * nx + i + 1]) if (map[k] < 0) map[k] = nv++;
       }
@@ -176,9 +254,9 @@ export class PortlandView {
     sg.setAttribute('color', new THREE.BufferAttribute(sc, 3));
     sg.setIndex(si);
     sg.computeVertexNormals();
-    this.seaMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.22, metalness: 0.05 });
+    this.seaMat = waterMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.16, metalness: 0.05 }), this);
     this.scene.add(new THREE.Mesh(sg, this.seaMat));
-    const outer = new THREE.Mesh(new THREE.PlaneGeometry(80000, 80000).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: deep, roughness: 0.22 }));
+    const outer = new THREE.Mesh(new THREE.PlaneGeometry(80000, 80000).rotateX(-Math.PI / 2), waterMaterial(new THREE.MeshStandardMaterial({ color: deep, roughness: 0.16 }), this));
     outer.position.y = -0.6;
     this.scene.add(outer);
   }
@@ -219,47 +297,113 @@ export class PortlandView {
       const map = loader.load(base + `patch-${p.id}.jpg`);
       map.colorSpace = THREE.SRGBColorSpace;
       map.anisotropy = 4;
-      const mat = new THREE.MeshStandardMaterial({ map, roughness: 0.93, metalness: 0 });
-      mat.onBeforeCompile = (sh) => {
-        sh.vertexShader = sh.vertexShader
-          .replace('#include <common>', '#include <common>\nvarying vec3 vWPos; varying vec3 vWNorm;')
-          .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vWNorm = normalize(mat3(modelMatrix) * objectNormal);');
-        sh.fragmentShader = sh.fragmentShader
-          .replace('#include <common>', `#include <common>
-            varying vec3 vWPos; varying vec3 vWNorm;
-            float h21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-            float vn(vec2 p) { vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
-              return mix(mix(h21(i), h21(i + vec2(1, 0)), u.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), u.x), u.y); }`)
-          .replace('#include <map_fragment>', `#include <map_fragment>
-            // vertical faces get bedding and vertical streaks from world position, since the
-            // colour texture is a top-down bake and stretches down a wall
-            float wall = 1.0 - smoothstep(0.35, 0.7, vWNorm.y);
-            vec2 fp = vec2(vWPos.x + vWPos.z * 0.7, vWPos.y);
-            // Portland stone beds: layers 0.6 to 2 m thick, each its own shade, with a dark seam between
-            float wob = vn(fp * vec2(0.06, 0.0)) * 1.6 + vn(fp * vec2(0.4, 0.0)) * 0.25;
-            float ly = (vWPos.y + wob) / (1.1 + 0.9 * vn(vec2(fp.x * 0.01, 2.0)));
-            float layer = floor(ly), f = fract(ly);
-            float tone = h21(vec2(layer, 3.7));
-            float seam = 1.0 - smoothstep(0.0, 0.07, f) * smoothstep(1.0, 0.93, f);
-            // rain streaks of grey weathering down the face, and blotchy patina
-            float streak = smoothstep(0.35, 0.75, vn(vec2(fp.x * 0.45, fp.y * 0.03 + vn(fp * 0.15) * 0.6)));
-            float blotch = vn(fp * 0.35) * 0.6 + vn(fp * 1.1) * 0.4;
-            float grain = vn(fp * 2.5) * 0.5 + vn(fp * 9.0) * 0.5;
-            vec3 stone = mix(vec3(0.86, 0.82, 0.74), vec3(0.70, 0.69, 0.66), tone) * (0.86 + 0.18 * grain);
-            stone *= (1.0 - 0.16 * seam * smoothstep(0.3, 0.7, vn(fp * vec2(0.25, 1.0)))) * (0.7 + 0.5 * blotch);
-            stone = mix(stone, vec3(0.36, 0.36, 0.35), streak * 0.62);
-            stone = mix(stone, vec3(0.78, 0.55, 0.26), smoothstep(0.82, 0.95, vn(fp * 1.3 + 7.0)) * 0.35); // lichen
-            diffuseColor.rgb = mix(diffuseColor.rgb, stone, wall * 0.9);`);
-      };
+      const mat = rockMaterial(map);
       const mesh = new THREE.Mesh(geo, mat);
+      mesh.castShadow = mesh.receiveShadow = true;
       mesh.userData = { full, half, centre: new THREE.Vector3((p.x0 + p.x1) / 2, 30, (p.z0 + p.z1) / 2) };
       this.scene.add(mesh);
       this.patchMeshes.push(mesh);
     }
   }
 
+  // Tiles: one vertex every 2 m. The index is built per level of detail (every 1, 2, 4 or 8 vertices)
+  // when first needed, leaving holes under the 1 m patches, plus a skirt round the edge that hides
+  // cracks where neighbours are at different detail.
+  buildTiles(base) {
+    const loader = new THREE.TextureLoader();
+    this.tileMeshes = [];
+    for (const t of this.tiles) {
+      const map = loader.load(base + `t/${t.id}.jpg`);
+      map.colorSpace = THREE.SRGBColorSpace;
+      map.anisotropy = 4;
+      const coarse = this.tileGeometry(t, 4);
+      const mesh = new THREE.Mesh(coarse.geo, rockMaterial(map));
+      mesh.castShadow = mesh.receiveShadow = true;
+      const [ax, bx, cx] = t.ax, [az, bz, cz] = t.az, c = t.n / 2;
+      mesh.userData = { t, coarse, fine: null, centre: new THREE.Vector3(ax + bx * c + cx * c, 20, az + bz * c + cz * c), key: '' };
+      this.scene.add(mesh);
+      this.tileMeshes.push(mesh);
+    }
+  }
+
+  // A tile's mesh using every k-th height (k = 1: 2 m, k = 4: 8 m). Indices are made per level of
+  // detail when first needed, leaving holes under the 1 m patches, and a skirt round the edge hides
+  // cracks where neighbours are at different detail. Normals and UVs are packed small: phones.
+  tileGeometry(t, k) {
+    const N = t.n, n = Math.floor((N - 1) / k) + 1, H = t.h, [ax, bx, cx] = t.ax, [az, bz, cz] = t.az;
+    const h = (i, j) => H[clamp(j * k, 0, N - 1) * N + clamp(i * k, 0, N - 1)];
+    const ring = 4 * (n - 1), nv = n * n + ring;
+    const pos = new Float32Array(nv * 3), uv = new Uint16Array(nv * 2), nor = new Int8Array(nv * 3);
+    const sx = Math.hypot(bx, bz) * k, sz = Math.hypot(cx, cz) * k;
+    for (let j = 0; j < n; j++) {
+      for (let i = 0; i < n; i++) {
+        const v = j * n + i, gi = i * k, gj = j * k;
+        pos[v * 3] = ax + bx * gi + cx * gj; pos[v * 3 + 1] = h(i, j); pos[v * 3 + 2] = az + bz * gi + cz * gj;
+        uv[v * 2] = Math.round((i / (n - 1)) * 65535); uv[v * 2 + 1] = Math.round((1 - j / (n - 1)) * 65535);
+        const hi = (h(i + 1, j) - h(i - 1, j)) / (2 * sx), hj = (h(i, j + 1) - h(i, j - 1)) / (2 * sz);
+        const l = Math.hypot(hi, 1, hj);
+        nor[v * 3] = Math.round((-hi / l) * 127); nor[v * 3 + 1] = Math.round((1 / l) * 127); nor[v * 3 + 2] = Math.round((-hj / l) * 127);
+      }
+    }
+    const edge = [];
+    for (let i = 0; i < n - 1; i++) edge.push(i);
+    for (let j = 0; j < n - 1; j++) edge.push(j * n + n - 1);
+    for (let i = n - 1; i > 0; i--) edge.push((n - 1) * n + i);
+    for (let j = n - 1; j > 0; j--) edge.push(j * n);
+    edge.forEach((v, e) => {
+      const w = n * n + e;
+      pos[w * 3] = pos[v * 3]; pos[w * 3 + 1] = pos[v * 3 + 1] - 6; pos[w * 3 + 2] = pos[v * 3 + 2];
+      uv[w * 2] = uv[v * 2]; uv[w * 2 + 1] = uv[v * 2 + 1];
+      nor[w * 3] = nor[v * 3]; nor[w * 3 + 1] = nor[v * 3 + 1]; nor[w * 3 + 2] = nor[v * 3 + 2];
+    });
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3, true));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2, true));
+    // cells under a 1 m patch are left out (the patch's outer 15 m matches these heights)
+    const hole = new Uint8Array((n - 1) * (n - 1));
+    for (const p of this.patches) {
+      const [pi0, pj0] = t.inv(p.x0, p.z0), [pi1, pj1] = t.inv(p.x1, p.z1);
+      if (Math.max(pi0, pi1) < 0 || Math.min(pi0, pi1) > N || Math.max(pj0, pj1) < 0 || Math.min(pj0, pj1) > N) continue;
+      for (let j = 0; j < n - 1; j++) for (let i = 0; i < n - 1; i++) {
+        const gi = (i + 0.5) * k, gj = (j + 0.5) * k;
+        const x = ax + bx * gi + cx * gj, z = az + bz * gi + cz * gj;
+        if (x > p.x0 + 6 && x < p.x1 - 6 && z > p.z0 + 6 && z < p.z1 - 6) hole[j * (n - 1) + i] = 1;
+      }
+    }
+    const levels = {};
+    const index = (S) => {
+      if (levels[S]) return levels[S];
+      const out = [];
+      for (let j = 0; j + S < n; j += S) for (let i = 0; i + S < n; i += S) {
+        if (hole[j * (n - 1) + i] || hole[Math.min(n - 2, j + S - 1) * (n - 1) + Math.min(n - 2, i + S - 1)]) continue;
+        const a = j * n + i, b = a + S, d = a + S * n, e = d + S;
+        if (Math.abs(pos[a * 3 + 1] - pos[e * 3 + 1]) < Math.abs(pos[b * 3 + 1] - pos[d * 3 + 1])) out.push(a, d, e, a, e, b); else out.push(a, d, b, b, d, e);
+      }
+      for (let e = 0; e < edge.length; e++) {
+        const a = edge[e], b = edge[(e + 1) % edge.length], c = n * n + e, d = n * n + (e + 1) % edge.length;
+        out.push(a, c, b, b, c, d);
+      }
+      levels[S] = new THREE.BufferAttribute(new Uint32Array(out), 1);
+      return levels[S];
+    };
+    geo.setIndex(index(1));
+    geo.computeBoundingSphere();
+    return { geo, index };
+  }
+
   // full 1 m triangles for patches near the camera, half resolution further off
   patchLod(cam) {
+    for (const m of this.tileMeshes || []) {
+      // distance to the nearest edge of the 1 km square, roughly; the 2 m mesh is made when the
+      // camera comes within about 1 km, and dropped again (to save memory) once it's well away
+      const u = m.userData, d = Math.max(0, cam.position.distanceTo(u.centre) - 650);
+      if (d < 900 && !u.fine) u.fine = this.tileGeometry(u.t, 1);
+      if (d > 2000 && u.fine) { u.fine.geo.dispose(); u.fine = null; }
+      const [g, S] = u.fine && d < 1200 ? [u.fine, d < 350 ? 1 : 2] : [u.coarse, d < 3000 ? 1 : 2];
+      const key = `${g === u.fine}${S}`;
+      if (key !== u.key) { u.key = key; g.geo.setIndex(g.index(S)); m.geometry = g.geo; }
+    }
     for (const m of this.patchMeshes || []) {
       const near = cam.position.distanceTo(m.userData.centre) < 1100;
       const want = near ? m.userData.full : m.userData.half;
@@ -284,7 +428,13 @@ export class PortlandView {
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(30000, 32, 16), sky);
     S.add(this.sky);
     S.add(new THREE.HemisphereLight('#c3daf7', '#5f5a45', 1.0));
-    const sun = new THREE.DirectionalLight('#ffe0b8', 2.4);
+    const sun = this.sun = new THREE.DirectionalLight('#ffe0b8', 2.6);
+    // cliffs and boulders cast real shadows near where the camera is looking
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.bias = -0.0004;
+    sun.shadow.normalBias = 0.6;
+    S.add(sun.target);
     sun.position.copy(this.sunDir).multiplyScalar(10000);
     S.add(sun);
   }
@@ -480,6 +630,7 @@ export class PortlandView {
     if (size.x !== w || size.y !== h) { r.setSize(w, h, false); }
     if (this.camera.aspect !== w / h) { this.camera.aspect = w / h; this.camera.fov = w > h ? 42 : 58; this.camera.updateProjectionMatrix(); }
     this.t += dt;
+    if (this.timeU) this.timeU.value = this.t;
     let eye, look, tau;
     if (this.focus && this.route) {
       // a climb: stand off the rock in front of its line, drifting a little side to side
@@ -515,6 +666,12 @@ export class PortlandView {
     this.sky.position.copy(this.camPos);
     for (const c of this.crags) c.beam.material.opacity = (this.focus ? (c === this.focus ? 0.75 : 0.15) : 0.5) * (0.8 + 0.2 * Math.sin(this.t * 2 + c.view.top.x));
     this.patchLod(this.camera);
+    // the shadow box: centred where we look, sized to how far away that is
+    const span = clamp(this.camPos.distanceTo(this.camLook) * 0.9, 120, 1800);
+    const sc = this.sun.shadow.camera;
+    if (sc.right !== span) { sc.left = -span; sc.right = span; sc.top = span; sc.bottom = -span; sc.near = 10; sc.far = 6000; sc.updateProjectionMatrix(); }
+    this.sun.target.position.copy(this.camLook);
+    this.sun.position.copy(this.camLook).addScaledVector(this.sunDir, 2500);
     r.render(this.scene, this.camera);
     this.renderCards(w, h);
     // labels follow their cliff tops
@@ -537,6 +694,7 @@ export class PortlandView {
     const r = this.gl.r;
     const cam = this.cardCam || (this.cardCam = new THREE.PerspectiveCamera(48, 1.5, 5, 40000));
     r.setScissorTest(true);
+    r.shadowMap.autoUpdate = false; // reuse the main view's shadows: cheap, and the cards are small
     for (const { id, el } of this.cards) {
       if (!el.isConnected) continue;
       const b = el.getBoundingClientRect();
@@ -554,6 +712,7 @@ export class PortlandView {
       r.render(this.scene, cam);
     }
     r.setScissorTest(false);
+    r.shadowMap.autoUpdate = true;
     r.setViewport(0, 0, w, h);
     this.sky.position.copy(this.camPos);
   }

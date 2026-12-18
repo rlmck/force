@@ -2,6 +2,12 @@
 
 `APP_VERSION` (core.js) and `package.json` follow the release. `VERSION` in `site/sw.js` gets a `-n` suffix that is bumped on every deploy.
 
+## 1.15.0 (sw `force-1.15.0-1`)
+
+- **The whole island from 2 m LIDAR**, not just the crags: 23 one-kilometre tiles, streamed with distance (a 2 m mesh is built only for tiles near the camera, 8 m further off, then dropped again to save memory), with skirts to hide cracks between levels. The crags keep their 1 m patches.
+- **Fallen Slab in the right place**: the big tilted slab north of Blacknor South (SY 68005 71945), with its own 1 m patch.
+- **Sea and light**: waves in the water's normal so the sun glints and the reflection breaks up; cliffs and boulders cast shadows near where the camera looks.
+
 ## 1.14.0 (sw `force-1.14.0-1`)
 
 - **Portland from 1 m LIDAR**: the Environment Agency's 1 m terrain and surface models (`tools/portland/build_ea.py`). The island grid now comes from them, and each crag has a 1 m patch of its cliff, undercliff and shore, so detached blocks and boulders are their real shape: Battleship's fin stands off the face with the gully behind it, and the Fallen Slab lies on the shore at Blacknor Beach. Cliff faces get bedded, streaked Portland stone in the shader. The patches drop to half resolution when far off.
