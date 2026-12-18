@@ -3,6 +3,7 @@ import { source, detectSupport, now } from '../js/source.js';
 import { h } from '../js/ui.js';
 import { CRAGS, HOLD_TYPES, findRoute, routeGrade, routeSeconds, newRun, step, result, calibrateMax, unlocked, record, WARMUP, pilot, phaseAt, duration, thisWeeksRoute, weekEndsIn, TUNING } from './rules.js';
 import { Scene, layout } from './draw.js';
+import { World, webglOK, worldCanvas } from './world3d.js';
 import { themeFor, THEMES } from './scenery.js';
 import * as sfx from './sfx.js';
 
@@ -61,6 +62,7 @@ const canvas = document.getElementById('stage');
 const g = canvas.getContext('2d');
 let screen = { name: 'home' };
 let wakeLock = null;
+let lastScene = null; // kept after the climb so its last frame can sit behind the result
 
 async function keepAwake(on) {
   try {
@@ -81,6 +83,8 @@ function render() {
   // the last frame of the climb stays behind the result, blurred and dimmed
   canvas.hidden = screen.name !== 'climb' && screen.name !== 'result';
   canvas.classList.toggle('behind', screen.name === 'result');
+  const wc = worldCanvas();
+  if (wc) { wc.hidden = !(climb?.scene instanceof World || lastScene instanceof World) || canvas.hidden; wc.classList.toggle('behind', screen.name === 'result'); }
   document.body.classList.toggle('busy', busy);
   app.replaceChildren(...[views[screen.name]?.()].flat().filter(Boolean));
   // animate only when the screen changes, not on the home screen's signal refresh
@@ -304,7 +308,11 @@ function startClimb(id) {
   const run = newRun(route);
   const th = themeFor(route);
   sfx.startAmbience(Object.keys(THEMES).find((k) => THEMES[k] === th));
-  climb = { route, run, scene: new Scene(route, run), handsOffUntil: now() + 1.5, zeroed: false, samples: [], lastT: null, f: 0, lastTick: null };
+  // the 3D climb, or the 2D scene where WebGL isn't available (or ?2d=1 for comparison)
+  lastScene?.dispose?.();
+  const scene = webglOK() && params.get('2d') !== '1' ? new World(route, run) : new Scene(route, run);
+  lastScene = scene;
+  climb = { route, run, scene, handsOffUntil: now() + 1.5, zeroed: false, samples: [], lastT: null, f: 0, lastTick: null };
   go('climb');
 }
 
@@ -338,7 +346,7 @@ function climbFrame(t, dt) {
   const L = layout(canvas.clientWidth, canvas.clientHeight);
   const { run, scene } = climb;
   const maxKg = input.maxKg();
-  if (input.mode === 'demo') input.aim = pilot(run, 0.3);
+  if (input.mode === 'demo') input.aim = params.get('fail') === '1' && run.t > 12 ? 0.05 : pilot(run, 0.3); // ?fail=1 lets go, to see a fall
   input.tick(t);
   const f = input.value() / maxKg;
   climb.f += (f - climb.f) * (1 - Math.exp(-dt / 0.07)); // smooth between ~8 Hz readings for drawing only
@@ -373,7 +381,7 @@ function climbFrame(t, dt) {
   // slow motion for the top-out
   const slow = climb.slowUntil && t < climb.slowUntil ? 0.35 : 1;
   scene.update(paused ? 0 : dt * slow, run, climb.f, L);
-  for (const e of scene.flowEvents.splice(0)) sfx.play(e.type === 'flow' ? 'flow' : 'slip', e.level);
+  for (const e of scene.flowEvents.splice(0)) sfx.play(e.type === 'flow' ? 'flow' : e.type === 'clip' ? 'clip' : 'slip', e.level);
   const cur = phaseAt(run.tl, run.t);
   sfx.ambienceTick({ pump: run.pump, inBand: run.inBand, hidden: cur.hidden, holding: cur.kind === 'hold' && !paused });
   scene.render(g, L, run, climb.f, { paused, practice: input.mode === 'practice' });

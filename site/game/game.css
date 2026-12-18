@@ -23,6 +23,8 @@ h1, h2, p { margin: 0; }
 .muted { color: var(--muted); }
 .small { font-size: 13px; }
 
+#world { position: fixed; inset: 0; width: 100vw; height: 100dvh; display: block; }
+#world.behind { filter: blur(8px) brightness(0.32) saturate(1.2); transform: scale(1.04); transition: filter 0.8s, transform 0.8s; }
 #stage { position: fixed; inset: 0; width: 100vw; height: 100dvh; touch-action: none; display: block; }
 #app { max-width: 640px; margin: 0 auto; padding: calc(20px + env(safe-area-inset-top)) 18px calc(28px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 18px; }
 

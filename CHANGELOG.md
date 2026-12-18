@@ -2,6 +2,13 @@
 
 `APP_VERSION` (core.js) and `package.json` follow the release. `VERSION` in `site/sw.js` gets a `-n` suffix that is bumped on every deploy.
 
+## 1.11.0 (sw `force-1.11.0-1`)
+
+- Force Routes climbs are now **3D**: a pale, bedded limestone sea cliff in afternoon sun, boulders and sea below, a rigged climber with real shadows, quickdraws you clip as you pass the bolts, and a rope down to the belayer.
+- **No force band.** Your pull drives the climber: on target they climb through the hold's moves, off target they stall, wobble and lose grip. The only gauge is a ring around the hands: the gold arc is the target, the dot is your pull (left when too light, right when too hard), and the outer arc is grip. "PULL" or "EASE" shows after a moment off target.
+- A **chase camera** swoops in at the start, follows the climber, drifts back when you're off target, tightens with flow, goes low and close for dynos, swings out to the side on rests, drops with you in a fall and swings round at the top. Pumped forearms glow and the screen edges redden.
+- three.js 0.180 (MIT) is copied into `site/game/vendor/` as plain files, with no npm and no build step. Phones without WebGL get the 2D scene; `?2d=1` forces it. `?sim=1&fail=1` lets the demo climber go after 12 s, to see a fall.
+
 ## 1.10.0 (sw `force-1.10.0-1`)
 
 - Force Routes has **flow**: unbroken time in the band builds a streak across holds, up to ×6. The trace and the puck glow amber as it grows, with a chime at each level. Slipping out ends it. It's cosmetic for now and doesn't change the score.
