@@ -150,6 +150,9 @@ export class World {
     this.buildParticles();
     // climber and game state
     this.pos = 0; // position along the hand holds (a float: whole numbers are on a hold)
+    this.vis = 0; // the hold the climber is actually on: it moves in committed moves, not a glide
+    this.move = null; // the move under way: { i, u, dur, latched }
+    this.sw = { x: 0, z: 0, vx: 0, vz: 0 }; // the body's swing after each latch, a damped spring
     this.lastRunT = 0;
     this.force = 0;
     this.shake = 0;
@@ -565,12 +568,47 @@ export class World {
 
     // the pose
     const last = this.pts.length - 1;
-    const from = Math.min(last, Math.floor(this.pos));
+    // Each move is committed and quick: once the pull has earned most of the next move, the climber
+    // loads, snaps the hand up and latches, then the body swings in under it. Behind (a scramble
+    // to the jug), the moves come faster.
+    if (this.fall) this.move = null;
+    else if (!this.move && this.vis < last && this.pos - this.vis >= 0.6) {
+      const behind = this.pos - this.vis;
+      this.move = { i: Math.round(this.vis), u: 0, dur: behind > 1.4 ? 0.3 : 0.46, latched: false };
+    }
+    let from, k;
+    if (this.move) {
+      const mv = this.move;
+      mv.u = Math.min(1, mv.u + dt / mv.dur);
+      // a beat of loading, then the reach accelerates and brakes onto the hold
+      const q = clamp((mv.u - 0.18) / 0.82, 0, 1);
+      k = 1 - Math.pow(1 - q, 3);
+      from = mv.i;
+      if (!mv.latched && mv.u > 0.62) {
+        mv.latched = true;
+        const side = mv.i % 2 ? -1 : 1;
+        this.sw.vx += side * 0.9; this.sw.vz += 0.5;
+        this.lockPulse = 1;
+        this.shakeAmp = Math.max(this.shakeAmp, 0.35);
+        this.latchPuff = true;
+        this.flowEvents.push({ type: 'latch' });
+      }
+      if (mv.u >= 1) { this.vis = mv.i + 1; this.move = null; from = Math.min(last, this.vis); k = 0; }
+    } else {
+      if (this.fall) this.vis = Math.floor(this.pos);
+      from = Math.min(last, Math.round(this.vis));
+      k = 0;
+    }
+    if (from >= last) { from = last; k = 1; }
     const to = Math.min(last, from + 1);
-    const k = from === last ? 1 : this.pos - from;
+    // getting ready for the next move: weight shifts in and down as the pull earns it
+    const load = this.move ? Math.max(0, 1 - this.move.u / 0.3) * 0.8 : clamp((this.pos - this.vis) / 0.6, 0, 1) * (ph.kind === 'hold' ? 1 : 0);
+    const S = this.sw;
+    S.vx += (-S.x * 38 - S.vx * 5.5) * dt; S.vz += (-S.z * 38 - S.vz * 5.5) * dt;
+    S.x += S.vx * dt; S.z += S.vz * dt;
     const P = (p) => ({ x: p.x, y: -p.y });
     const feetA = this.feetFor(from).map(P), feetB = this.feetFor(to).map(P);
-    const resting = (ph.kind === 'rest' || ph.kind === 'start' || (run.done && !run.fell)) && this.pos >= goal - 0.001;
+    const resting = (ph.kind === 'rest' || ph.kind === 'start' || (run.done && !run.fell)) && this.pos >= goal - 0.001 && !this.move;
     const pose = solvePose({
       U: 0.058, t, k, from: P(this.pts[from]), to: P(this.pts[to]), fromFeet: feetA, toFeet: feetB,
       lead: from % 2 ? 'l' : 'r', f: ph.kind === 'hold' ? this.force : 0.15, pump: run.pump, resting,
@@ -604,17 +642,35 @@ export class World {
     const Wl = (p, out) => { const x = p.x + fallDX, y = -p.y + fallDY; return new THREE.Vector3(x, y, this.wallZ(x, y) + out + (this.fall ? 0.25 : 0)); };
     const pull = clamp(this.force, 0, 1);
     const feetOff = this.cut > 0.5 || !!this.fall;
+    // the pull shows in the body: too light and the hips sag off the rock, too hard and it locks up
+    // and shakes; on target the body is tight to the wall
+    let under = 0, over = 0;
+    if (ph.kind === 'hold' && settled && !ph.hidden && ph.type !== 'dyno') {
+      const err = this.force - targetAt(ph, run.t, run);
+      under = clamp(-err / Math.max(0.04, ph.half * 3), 0, 1);
+      over = clamp(err / Math.max(0.04, ph.half * 3), 0, 1);
+    }
+    this.under = lerp(this.under || 0, under, damp(dt, 0.2));
+    this.over = lerp(this.over || 0, over, damp(dt, 0.2));
+    const tremor = this.over * 0.02 * Math.sin(t * 53);
+    const swing = new THREE.Vector3(S.x * 0.12, -load * 0.07, S.z * 0.1 - load * 0.06 + this.under * 0.16);
     const look = this.pts[Math.min(last, to + 1)];
     const R = this.rig.pose({
       hands: { l: Wl(pose.armL.end, 0.06), r: Wl(pose.armR.end, 0.06) },
       feet: { l: W(pose.legL.end, feetOff ? 0.4 : 0.11), r: W(pose.legR.end, feetOff ? 0.4 : 0.11) },
-      pelvis: W(pose.hip, lerp(0.36, 0.26, pull) + this.cut * 0.14),
-      chest: W(pose.shoulderC, lerp(0.4, 0.33, pull)),
+      pelvis: W(pose.hip, lerp(0.36, 0.26, pull) + this.cut * 0.14).add(swing),
+      chest: W(pose.shoulderC, lerp(0.4, 0.33, pull) - this.over * 0.05).add(swing.clone().multiplyScalar(0.5)).add(new THREE.Vector3(tremor, -this.over * 0.04, 0)),
       look: new THREE.Vector3(look.x, look.y, look.z),
       wall: this.wallZ, feetOff, pump: run.pump, time: t,
     });
     const hip = { x: R.hip.x, y: R.hip.y, z: R.hip.z };
     this.pose3 = { hL: R.hL.clone(), hR: R.hR.clone(), hip, sC: R.sC.clone() };
+    // chalk off the hand that just latched
+    if (this.latchPuff) {
+      this.latchPuff = false;
+      const h = from % 2 ? R.hL : R.hR;
+      this.puff({ x: h.x, y: h.y, z: h.z + 0.05 }, 10, '#ffffff', 0.35, 0.25);
+    }
 
     // clip bolts as the harness passes them
     for (const b of this.bolts) {

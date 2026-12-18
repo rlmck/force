@@ -418,7 +418,7 @@ function climbFrame(t, dt) {
   // slow motion for the top-out
   const slow = climb.slowUntil && t < climb.slowUntil ? 0.35 : 1;
   scene.update(paused ? 0 : dt * slow, run, climb.f, L);
-  for (const e of scene.flowEvents.splice(0)) sfx.play(e.type === 'flow' ? 'flow' : e.type === 'clip' ? 'clip' : 'slip', e.level);
+  for (const e of scene.flowEvents.splice(0)) sfx.play(e.type === 'flow' || e.type === 'clip' || e.type === 'latch' ? e.type : 'slip', e.level);
   const cur = phaseAt(run.tl, run.t);
   sfx.ambienceTick({ pump: run.pump, inBand: run.inBand, hidden: cur.hidden, holding: cur.kind === 'hold' && !paused });
   scene.render(g, L, run, climb.f, { paused, practice: input.mode === 'practice' });
