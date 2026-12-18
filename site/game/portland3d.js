@@ -288,6 +288,19 @@ export class PortlandView {
 
   select(id) { this.focus = id ? this.crags.find((c) => c.id === id) : null; }
 
+  /** Card elements ({ id, el }) whose windows each show a small looping flyby of their crag. */
+  setCards(cards) { this.cards = cards; }
+
+  // A slow orbit in front of a crag: swings along the cliff and back, so you see the face and its neighbours
+  orbit(c, t, dist, up, out = new THREE.Vector3()) {
+    const v = c.view;
+    const a = Math.sin(t * 0.16 + v.face.x * 0.01) * 0.75;
+    const nx = v.n.x * Math.cos(a) - v.n.z * Math.sin(a), nz = v.n.x * Math.sin(a) + v.n.z * Math.cos(a);
+    out.set(v.face.x + nx * dist, v.top.y + up + Math.sin(t * 0.23) * up * 0.15, v.face.z + nz * dist);
+    out.y = Math.max(out.y, this.hAt(out.x, out.z) + 40);
+    return out;
+  }
+
   frame(dt, w, h) {
     if (!this.ready) return;
     const { r, canvas } = this.gl;
@@ -301,12 +314,9 @@ export class PortlandView {
     this.t += dt;
     let eye, look, tau;
     if (this.focus) {
-      const v = this.focus.view, side = { x: -v.n.z, z: v.n.x };
-      const s = Math.sin(this.t * 0.1) * 70;
-      // hold the cliff in the top half of the screen, above the climb list
-      // far enough out that the 10 m satellite colour stays sharp, with the cliffs either side in shot
-      eye = new THREE.Vector3(v.face.x + v.n.x * 620 + side.x * s * 2, v.top.y + 230, v.face.z + v.n.z * 620 + side.z * s * 2);
-      look = v.face.clone();
+      // the picked crag's own flyby: a slow orbit out at sea in front of the face
+      eye = this.orbit(this.focus, this.t, 560, 210);
+      look = this.focus.view.face.clone();
       tau = 1.4;
     } else {
       this.u = (this.u + dt / LOOP_SECS) % 1;
@@ -326,6 +336,7 @@ export class PortlandView {
     this.sky.position.copy(this.camPos);
     for (const c of this.crags) c.beam.material.opacity = (this.focus ? (c === this.focus ? 0.75 : 0.15) : 0.5) * (0.8 + 0.2 * Math.sin(this.t * 2 + c.view.top.x));
     r.render(this.scene, this.camera);
+    this.renderCards(w, h);
     // labels follow their cliff tops
     const v = new THREE.Vector3();
     for (const c of this.crags) {
@@ -338,6 +349,33 @@ export class PortlandView {
         c.pin.classList.toggle('active', c === this.focus);
       }
     }
+  }
+
+  // Each card's window is a hole in the page: render that crag's flyby into the same canvas there
+  renderCards(w, h) {
+    if (!this.cards?.length) return;
+    const r = this.gl.r;
+    const cam = this.cardCam || (this.cardCam = new THREE.PerspectiveCamera(48, 1.5, 5, 40000));
+    r.setScissorTest(true);
+    for (const { id, el } of this.cards) {
+      if (!el.isConnected) continue;
+      const b = el.getBoundingClientRect();
+      if (b.width < 8 || b.right < 0 || b.left > w || b.bottom < 0 || b.top > h) continue;
+      const c = this.crags.find((x) => x.id === id);
+      if (!c?.view) continue;
+      this.orbit(c, this.t + 7, 340, 130, cam.position);
+      cam.aspect = b.width / b.height;
+      cam.updateProjectionMatrix();
+      cam.lookAt(c.view.face);
+      this.sky.position.copy(cam.position);
+      const x = Math.round(b.left), y = Math.round(h - b.bottom), cw = Math.round(b.width), ch = Math.round(b.height);
+      r.setViewport(x, y, cw, ch);
+      r.setScissor(x, y, cw, ch);
+      r.render(this.scene, cam);
+    }
+    r.setScissorTest(false);
+    r.setViewport(0, 0, w, h);
+    this.sky.position.copy(this.camPos);
   }
 
   hide() { this.pins.hidden = true; }

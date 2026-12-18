@@ -4,6 +4,7 @@
 // rules.js; this file only draws them. Same interface as draw.js's Scene, so game.js can fall back
 // to the 2D scene if WebGL isn't there.
 import * as THREE from './vendor/three.module.min.js';
+import { Rig3D } from './rig3d.js';
 import { phaseAt, targetAt, isHidden, TUNING, HOLD_TYPES } from './rules.js';
 import { solvePose } from './climber.js';
 
@@ -110,6 +111,17 @@ function rockColour(x, y, z, seed, top) {
   return [clamp(r, 0, 1), clamp(g, 0, 1), clamp(b, 0, 1)];
 }
 
+// A curve through a polyline, evenly by index (the points are already dense)
+class PolyCurve extends THREE.Curve {
+  constructor() { super(); this.pts = []; }
+  getPoint(u, out = new THREE.Vector3()) {
+    const n = this.pts.length - 1;
+    const f = Math.min(n - 1e-6, Math.max(0, u * n));
+    const i = Math.floor(f);
+    return out.lerpVectors(this.pts[i], this.pts[i + 1], f - i);
+  }
+}
+
 export class World {
   constructor(route, run) {
     this.route = route;
@@ -188,7 +200,7 @@ export class World {
 
   feetFor(i) {
     const p = this.pts[i];
-    const fy = Math.max(0.12, p.y - 1.72);
+    const fy = Math.max(0.12, p.y - 1.36);
     return [{ x: p.x - 0.19, y: fy }, { x: p.x + 0.2, y: fy + 0.1 }];
   }
 
@@ -403,54 +415,10 @@ export class World {
 
   keep(...things) { this.disposables.push(...things); }
 
-  // ---- the climber: limbs are cylinders with ball joints, posed every frame from the 2D rig ---------
+  // ---- the climber: a skeleton with fixed bone lengths and 3D IK (rig3d.js) ----------------------
   buildClimber() {
-    const S = this.scene;
-    const mats = {
-      skin: new THREE.MeshStandardMaterial({ color: '#e0a986', roughness: 0.7 }),
-      fore: new THREE.MeshStandardMaterial({ color: '#e0a986', roughness: 0.7, emissive: '#ff2a00', emissiveIntensity: 0 }),
-      shirt: new THREE.MeshStandardMaterial({ color: '#ff8a1c', roughness: 0.8 }),
-      pants: new THREE.MeshStandardMaterial({ color: '#2d3a5c', roughness: 0.85 }),
-      shoe: new THREE.MeshStandardMaterial({ color: '#d9453a', roughness: 0.6 }),
-      black: new THREE.MeshStandardMaterial({ color: '#1b1c22', roughness: 0.6 }),
-      hair: new THREE.MeshStandardMaterial({ color: '#2b1d15', roughness: 0.9 }),
-      bag: new THREE.MeshStandardMaterial({ color: '#ece6da', roughness: 0.9 }),
-    };
-    this.mats = mats;
-    const cyl = new THREE.CylinderGeometry(1, 1, 1, 10);
-    const ball = new THREE.SphereGeometry(1, 12, 8);
-    this.keep(cyl, ball, ...Object.values(mats));
-    const mk = (geo, mat) => { const m = new THREE.Mesh(geo, mat); m.castShadow = true; S.add(m); return m; };
-    const bone = (r1, mat) => ({ m: mk(cyl, mat), r: r1 });
-    const joint = (r, mat) => { const m = mk(ball, mat); m.scale.setScalar(r); return m; };
-    this.body = {
-      torso: mk(ball, mats.shirt),
-      hips: mk(ball, mats.pants),
-      head: mk(ball, mats.skin),
-      hair: mk(ball, mats.hair),
-      harness: mk(new THREE.TorusGeometry(0.15, 0.018, 6, 18), mats.black),
-      bag: mk(cyl, mats.bag),
-      bones: {
-        uaL: bone(0.048, mats.shirt), uaR: bone(0.048, mats.shirt), faL: bone(0.04, mats.fore), faR: bone(0.04, mats.fore),
-        thL: bone(0.058, mats.pants), thR: bone(0.058, mats.pants), shL: bone(0.044, mats.pants), shR: bone(0.044, mats.pants),
-      },
-      joints: {
-        sL: joint(0.06, mats.shirt), sR: joint(0.06, mats.shirt), eL: joint(0.042, mats.skin), eR: joint(0.042, mats.skin),
-        hL: joint(0.042, mats.skin), hR: joint(0.042, mats.skin), kL: joint(0.05, mats.pants), kR: joint(0.05, mats.pants),
-      },
-      shoes: [mk(ball, mats.shoe), mk(ball, mats.shoe)],
-    };
-    this.keep(this.body.harness.geometry);
-    this._up = new THREE.Vector3(0, 1, 0);
-    this._d = new THREE.Vector3();
-  }
-
-  placeBone(b, a, c) {
-    const d = this._d.set(c.x - a.x, c.y - a.y, c.z - a.z);
-    const len = d.length() || 1e-4;
-    b.m.position.set((a.x + c.x) / 2, (a.y + c.y) / 2, (a.z + c.z) / 2);
-    b.m.quaternion.setFromUnitVectors(this._up, d.multiplyScalar(1 / len));
-    b.m.scale.set(b.r, len, b.r);
+    this.rig = new Rig3D(this.scene, (...x) => this.keep(...x));
+    this.mats = this.rig.mats;
   }
 
   // ---- particles: chalk, grit and gold dust ------------------------------------------------------
@@ -572,7 +540,7 @@ export class World {
     const feetA = this.feetFor(from).map(P), feetB = this.feetFor(to).map(P);
     const resting = (ph.kind === 'rest' || ph.kind === 'start' || (run.done && !run.fell)) && this.pos >= goal - 0.001;
     const pose = solvePose({
-      U: 0.066, t, k, from: P(this.pts[from]), to: P(this.pts[to]), fromFeet: feetA, toFeet: feetB,
+      U: 0.058, t, k, from: P(this.pts[from]), to: P(this.pts[to]), fromFeet: feetA, toFeet: feetB,
       lead: from % 2 ? 'l' : 'r', f: ph.kind === 'hold' ? this.force : 0.15, pump: run.pump, resting,
       restAge: ph.kind === 'rest' ? run.t - ph.start - 0.6 : 0, restHand: ph.index % 2 ? 'l' : 'r',
       cut: this.cut > 0.5, fall: !!this.fall, shake: this.shake,
@@ -599,47 +567,22 @@ export class World {
       fallDX = Math.sin(F.t * 2.4) * 0.35 * Math.exp(-F.t * 0.6);
     }
 
-    // 2D rig (y down) into 3D: hands on the rock, body out from it, elbows and knees pushed out
-    const W = (p, out) => { const x = p.x + fallDX, y = -p.y + fallDY + lift * (out > 0.2 ? 1 : 0); return { x, y, z: this.wallZ(x, y) + out + (this.fall ? 0.3 : 0) }; };
-    const bodyOut = lerp(0.44, 0.3, clamp(this.force, 0, 1));
-    const hL = W(pose.armL.end, 0.07), hR = W(pose.armR.end, 0.07);
-    const sL = W(pose.lS, bodyOut), sR = W(pose.rS, bodyOut);
-    const eL = W(pose.armL.joint, (bodyOut + 0.07) / 2 + 0.1), eR = W(pose.armR.joint, (bodyOut + 0.07) / 2 + 0.1);
-    const hip = W(pose.hip, 0.3 + this.cut * 0.12), lH = W(pose.lH, 0.3), rH = W(pose.rH, 0.3);
-    const kL = W(pose.legL.joint, 0.44), kR = W(pose.legR.joint, 0.44);
-    const fL = W(pose.legL.end, this.cut > 0.5 ? 0.35 : 0.09), fR = W(pose.legR.end, this.cut > 0.5 ? 0.35 : 0.09);
-    const head = W(pose.head, bodyOut + 0.05);
-    const sC = { x: (sL.x + sR.x) / 2, y: (sL.y + sR.y) / 2, z: (sL.z + sR.z) / 2 };
-    this.pose3 = { hL, hR, hip, sC };
-
-    const B = this.body, bn = B.bones, j = B.joints;
-    this.placeBone(bn.uaL, sL, eL); this.placeBone(bn.uaR, sR, eR);
-    this.placeBone(bn.faL, eL, hL); this.placeBone(bn.faR, eR, hR);
-    this.placeBone(bn.thL, lH, kL); this.placeBone(bn.thR, rH, kR);
-    this.placeBone(bn.shL, kL, fL); this.placeBone(bn.shR, kR, fR);
-    j.sL.position.copy(sL); j.sR.position.copy(sR); j.eL.position.copy(eL); j.eR.position.copy(eR);
-    j.hL.position.copy(hL); j.hR.position.copy(hR); j.kL.position.copy(kL); j.kR.position.copy(kR);
-    // torso: an ellipsoid from hips to shoulders
-    const tc = { x: (sC.x + hip.x) / 2, y: (sC.y + hip.y) / 2 + 0.03, z: (sC.z + hip.z) / 2 };
-    B.torso.position.set(tc.x, tc.y, tc.z);
-    const tlen = Math.hypot(sC.x - hip.x, sC.y - hip.y, sC.z - hip.z);
-    B.torso.quaternion.setFromUnitVectors(this._up, this._d.set(sC.x - hip.x, sC.y - hip.y, sC.z - hip.z).normalize());
-    B.torso.scale.set(0.135, tlen * 0.6, 0.095);
-    B.hips.position.set(hip.x, hip.y + 0.02, hip.z);
-    B.hips.scale.set(0.13, 0.09, 0.095);
-    B.harness.position.set(hip.x, hip.y + 0.03, hip.z);
-    B.harness.rotation.set(Math.PI / 2, 0, 0);
-    B.bag.position.set(hip.x, hip.y - 0.02, hip.z + 0.14);
-    B.bag.scale.set(0.055, 0.09, 0.055);
-    // head looks up at the next hold
-    B.head.position.set(head.x, head.y, head.z);
-    B.head.scale.set(0.1, 0.115, 0.1);
-    B.hair.position.set(head.x, head.y + 0.025, head.z + 0.02);
-    B.hair.scale.set(0.105, 0.105, 0.1);
-    B.shoes[0].position.set(fL.x, fL.y - 0.02, fL.z + 0.03); B.shoes[0].scale.set(0.05, 0.045, 0.1);
-    B.shoes[1].position.set(fR.x, fR.y - 0.02, fR.z + 0.03); B.shoes[1].scale.set(0.05, 0.045, 0.1);
-    // pumped forearms glow
-    this.mats.fore.emissiveIntensity = clamp((run.pump - 0.2) * 0.9, 0, 0.7) * (0.75 + 0.25 * Math.sin(t * 9));
+    // 2D targets (y down) into 3D: hands and feet on the rock, the body out from it; rig3d keeps bone lengths
+    const W = (p, out) => { const x = p.x + fallDX, y = -p.y + fallDY + lift; return new THREE.Vector3(x, y, this.wallZ(x, y) + out + (this.fall ? 0.25 : 0)); };
+    const Wl = (p, out) => { const x = p.x + fallDX, y = -p.y + fallDY; return new THREE.Vector3(x, y, this.wallZ(x, y) + out + (this.fall ? 0.25 : 0)); };
+    const pull = clamp(this.force, 0, 1);
+    const feetOff = this.cut > 0.5 || !!this.fall;
+    const look = this.pts[Math.min(last, to + 1)];
+    const R = this.rig.pose({
+      hands: { l: Wl(pose.armL.end, 0.06), r: Wl(pose.armR.end, 0.06) },
+      feet: { l: W(pose.legL.end, feetOff ? 0.4 : 0.11), r: W(pose.legR.end, feetOff ? 0.4 : 0.11) },
+      pelvis: W(pose.hip, lerp(0.36, 0.26, pull) + this.cut * 0.14),
+      chest: W(pose.shoulderC, lerp(0.4, 0.33, pull)),
+      look: new THREE.Vector3(look.x, look.y, look.z),
+      wall: this.wallZ, feetOff, pump: run.pump, time: t,
+    });
+    const hip = { x: R.hip.x, y: R.hip.y, z: R.hip.z };
+    this.pose3 = { hL: R.hL.clone(), hR: R.hR.clone(), hip, sC: R.sC.clone() };
 
     // clip bolts as the harness passes them
     for (const b of this.bolts) {
@@ -689,16 +632,32 @@ export class World {
     if (this.flash) { this.flash.a -= dt * this.flash.decay * this.flash.a + dt * 0.05; if (this.flash.a <= 0) this.flash = null; }
   }
 
+  // The rope runs straight-ish between fixed points (harness, each clipped draw, the belayer) with a
+  // little sag, and never through the rock. Built as a dense polyline, so no spline overshoot or loops.
   updateRope(hip) {
-    const pts = [new THREE.Vector3(hip.x, hip.y + 0.02, hip.z + 0.02)];
-    const clipped = this.bolts.filter((b) => b.clipped).reverse();
-    for (const b of clipped) pts.push(new THREE.Vector3(b.x, b.y - 0.16, b.z + 0.03));
-    // down to the belayer at the foot of the cliff
-    pts.push(new THREE.Vector3(0.6, 0.9, 1.2), new THREE.Vector3(0.7, 1.0, 1.6));
-    if (pts.length === 3) pts.splice(1, 0, new THREE.Vector3((hip.x + 0.6) / 2, (hip.y + 0.9) / 2 - 0.4, (hip.z + 1.2) / 2 + 0.1));
-    const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
+    const anchors = [new THREE.Vector3(hip.x, hip.y + 0.04, hip.z - 0.1)];
+    for (const b of this.bolts.filter((b) => b.clipped).reverse()) anchors.push(new THREE.Vector3(b.x, b.y - 0.17, b.z + 0.05));
+    anchors.push(new THREE.Vector3(1.2, -0.2, 2.6));
+    const pts = this.ropePts || (this.ropePts = []);
+    pts.length = 0;
+    for (let i = 0; i < anchors.length - 1; i++) {
+      const a = anchors[i], b = anchors[i + 1];
+      const len = a.distanceTo(b);
+      const n = Math.max(2, Math.ceil(len / 0.12));
+      // slack hangs more on the first span (climber to last draw), the rest is fairly tight
+      const sag = (i === 0 ? 0.06 : 0.025) * Math.min(len, 6);
+      for (let j = i === 0 ? 0 : 1; j <= n; j++) {
+        const q = j / n;
+        const p = new THREE.Vector3().lerpVectors(a, b, q);
+        p.y -= sag * 4 * q * (1 - q);
+        p.z = Math.max(p.z, this.wallZ(p.x, p.y) + 0.035);
+        pts.push(p);
+      }
+    }
+    const curve = this.ropeCurve || (this.ropeCurve = new PolyCurve());
+    curve.pts = pts;
     const old = this.rope.geometry;
-    this.rope.geometry = new THREE.TubeGeometry(curve, Math.min(120, pts.length * 14), 0.011, 5, false);
+    this.rope.geometry = new THREE.TubeGeometry(curve, pts.length * 2, 0.0105, 6, false);
     old.dispose();
   }
 

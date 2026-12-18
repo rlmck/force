@@ -2,6 +2,12 @@
 
 `APP_VERSION` (core.js) and `package.json` follow the release. `VERSION` in `site/sw.js` gets a `-n` suffix that is bumped on every deploy.
 
+## 1.13.0 (sw `force-1.13.0-1`)
+
+- **A new climber** (`rig3d.js`): a real skeleton with fixed bone lengths and 3D two-bone IK, so arms and legs no longer stretch or fold oddly. Elbows drop and knees frog out to the sides; if a hold is out of reach the body moves up to it on straight arms. Helmet, harness with leg loops and gear, chalk bag, shoes that point into the rock. Footholds sit a bit higher, so the legs bend.
+- **The rope no longer glitches**: it runs as straight spans with a little sag between the harness, each clipped draw and the ground, and never through the rock (the old spline could overshoot and loop).
+- **Crag cards with their own flybys**: the home screen has a row of crag cards, each with a small live flyby of that crag. Pick one and the background becomes that crag's slow orbit, with its climbs below and the cards still there to switch crag.
+
 ## 1.12.0 fix (sw `force-1.12.0-2`)
 
 - Crags can be picked again: the map labels now select on press (they move with the flyby, so a click could land off them), and the home screen has a row of crag buttons as well.
