@@ -364,7 +364,31 @@ export class World {
     // holds: rock-coloured, chalked, with a tint of the hold type so the line reads from below
     const holdGeo = new THREE.DodecahedronGeometry(1, 0);
     this.holdMeshes = [];
-    for (const p of this.pts) {
+    if (this.real) {
+      // On real rock the holds are the rock's own features: shallow lips and edges in the same stone,
+      // barely proud of the face, so the line reads as natural rock. Chalk marks show where hands go.
+      const stone = rockMaterial({ toWorld: this.real.matrix, bump: 1 });
+      const lip = (x, y, w, h, d) => {
+        const m = new THREE.Mesh(holdGeo, stone);
+        m.scale.set(w, h, d);
+        m.position.set(x, y - h * 0.6, this.wallZ(x, y) - d * 0.35);
+        m.rotation.set(0.15, (this.rand() - 0.5) * 0.4, (this.rand() - 0.5) * 0.25);
+        m.castShadow = m.receiveShadow = true;
+        S.add(m);
+        this.keep(m);
+        return m;
+      };
+      for (const p of this.pts) {
+        const big = p.kind !== 'hold';
+        const w = big ? 0.3 : p.type === 'crimp' ? 0.16 : p.type === 'sloper' ? 0.2 : 0.2;
+        this.holdMeshes.push(lip(p.x, p.y, w + this.rand() * 0.1, big ? 0.06 : 0.035, big ? 0.09 : p.type === 'crimp' ? 0.04 : 0.06));
+      }
+      for (let i = 0; i < this.pts.length; i++) for (const f of this.feetFor(i)) lip(f.x, f.y, 0.1 + this.rand() * 0.06, 0.03, 0.05);
+      const chalk = new THREE.SpriteMaterial({ map: dotTexture(), color: '#ffffff', transparent: true, opacity: 0.35, depthWrite: false });
+      this.chalkMarks = this.pts.map((p) => { const c = new THREE.Sprite(chalk); c.scale.set(0.16, 0.08, 1); c.position.set(p.x, p.y - 0.01, this.wallZ(p.x, p.y) + 0.03); c.visible = false; S.add(c); this.keep(c); return c; });
+      this.keep(stone, chalk);
+    }
+    for (const p of this.real ? [] : this.pts) {
       const big = p.kind !== 'hold';
       const c = new THREE.Color(big ? '#efe8da' : TYPE_COLOURS[p.type]).lerp(new THREE.Color('#f4efe4'), big ? 0 : 0.45);
       const mat = new THREE.MeshStandardMaterial({ color: c, roughness: 0.85, flatShading: true, emissive: c, emissiveIntensity: 0 });
@@ -379,7 +403,7 @@ export class World {
     }
     // footholds: small chalky nubs
     const footMat = new THREE.MeshStandardMaterial({ color: '#ddd3c0', roughness: 0.9, flatShading: true });
-    for (let i = 0; i < this.pts.length; i++) {
+    for (let i = 0; i < (this.real ? 0 : this.pts.length); i++) {
       for (const f of this.feetFor(i)) {
         const m = new THREE.Mesh(holdGeo, footMat);
         m.scale.set(0.06, 0.03, 0.05);
@@ -679,8 +703,10 @@ export class World {
     const np = this.pts[nextI];
     this.marker.position.set(np.x, np.y + 0.02, np.z + 0.12);
     const showMarker = !run.done && nextI !== from && !(ph.kind === 'hold' && ph.hidden);
-    this.marker.material.opacity += ((showMarker ? 0.55 + 0.2 * Math.sin(t * 5) : 0) - this.marker.material.opacity) * damp(dt, 0.15);
-    this.holdMeshes.forEach((m, i) => { m.material.emissiveIntensity = i === from || i === to ? (run.inBand ? 0.25 + this.lockPulse * 0.6 : 0.05) : 0; });
+    const mk = this.real ? 0.28 + 0.1 * Math.sin(t * 4) : 0.55 + 0.2 * Math.sin(t * 5);
+    this.marker.material.opacity += ((showMarker ? mk : 0) - this.marker.material.opacity) * damp(dt, 0.15);
+    if (this.real) { if (this.chalkMarks[from]) this.chalkMarks[from].visible = true; } // chalk where hands have been
+    else this.holdMeshes.forEach((m, i) => { m.material.emissiveIntensity = i === from || i === to ? (run.inBand ? 0.25 + this.lockPulse * 0.6 : 0.05) : 0; });
 
     // particles
     for (const p of this.parts) { p.age += dt; p.vy -= 0.6 * dt; p.vx *= 0.98; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; }

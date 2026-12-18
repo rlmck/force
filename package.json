@@ -1,6 +1,6 @@
 {
   "name": "force",
-  "version": "1.18.1",
+  "version": "1.18.2",
   "private": true,
   "type": "module",
   "description": "Climbing finger-strength testing PWA for the Weiheng WH-C06 Bluetooth crane scale",
