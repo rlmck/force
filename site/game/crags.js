@@ -24,8 +24,10 @@ export const PORTLAND_CRAGS = Object.freeze([
     blurb: 'The long run of the West Cliffs above Weston: slabs and walls over the sea, sun all afternoon.',
     access: 'Rockfall in 2023: check the cliff above you. Approach from the quarry above.',
     sectors: [
-      // the huge tilted slab on the shore at Blacknor Beach; found in the 1 m LIDAR at SY 68005 71945
-      { id: 'blacknor-beach', name: 'Blacknor Beach · Fallen Slab', lat: 50.54639, lon: -2.45292, style: 'slab', spot: true,
+      // the huge fallen slab right on the shore at the foot of the landslip, its face to the sea: a
+      // block standing ~16 m proud of the boulders in the 1 m LIDAR at SY 67944 71864 (placed from
+      // Ross's aerial screenshots). The arête is its left (north) edge as you face it from the sea.
+      { id: 'blacknor-beach', name: 'Blacknor Beach · Fallen Slab', lat: 50.54566, lon: -2.45378, style: 'slab', spot: true, shift: -3, maxH: 21,
         climbs: [['Fallen Slab Arête', '3a', 3]] },
       { id: 'blacknor-south', name: 'Blacknor South', lat: 50.5385, lon: -2.4542, style: 'slab',
         climbs: [['Six Good Biceps', '4c', 2], ['Do Ixtlan', '4c', 1], ['It\'s My Life', '5a', 1], ['Well Done Poppet', '5a', 1], ['Talk', '6a+', 2]] },
