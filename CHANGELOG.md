@@ -2,6 +2,12 @@
 
 `APP_VERSION` (core.js) and `package.json` follow the release. `VERSION` in `site/sw.js` gets a `-n` suffix that is bumped on every deploy.
 
+## 1.8.0 (sw `force-1.8.0-1`)
+
+- Force Routes has **hold types**: crimp (a narrow band), sloper (a wide band that wanders), blind (the line and your trace vanish after 2 s, so you hold by feel), dyno (burst to a mark and stick it for half a second) and match (repeat what you held on an earlier hold, from memory). Blind and match holds don't drain grip or sound the out-of-band pulse, because that would give the answer away. A new crag, **Slate Gully**, brings them in one route at a time and opens with a star on The Crux.
+- A **weekly route**: one generated route of about a minute each ISO week, the same for everyone, with your best kept.
+- Every route now lasts about 60 s. `?all=1` unlocks every route for design testing.
+
 ## 1.7.0 (sw `force-1.7.0-1`)
 
 - **Force Routes**, a climbing game at `/game/`. Test or enter your max, then climb routes where every hold is a % of it (for example 15 s at 20 %). Stay in the ± 5 % band to keep your grip; drift out and the climber slips, and 3 s out means a fall. Holds can ramp or sway. Pump builds above 35 % of max and recovers on the jugs between holds. Stars on accuracy unlock the next route. A warm-up by feel comes before the max pull. Practice by touch works without the scale, and `?sim=1` plays itself. Grip, pump and star thresholds are game tuning, not physiology, and need checking on the real scale.

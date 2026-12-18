@@ -1,13 +1,14 @@
 // Canvas drawing for the climb: the wall and climber on one side, the force trace on the other.
 // Everything is sized from the screen's short side so it reads from about 2 m away.
-import { timeline, phaseAt, targetAt, TUNING } from './rules.js';
+import { phaseAt, targetAt, isHidden, HOLD_TYPES, TUNING } from './rules.js';
 
 const C = {
   bg: '#121315', bg2: '#1a1c1f', line: '#2d3136', chalk: '#f1eee8', muted: '#8d9299',
   amber: '#ffb21e', amberDeep: '#2a200d', glacier: '#6cb8ff', danger: '#ff6464', ok: '#62d69e',
   rock: ['#3a3530', '#433d36', '#4d463e', '#2f2b27'],
 };
-const HOLD_COLOURS = ['#ff8a3d', '#6cb8ff', '#62d69e', '#ff6fae', '#b38cff', '#ffd23d'];
+// each hold type has its own colour on the wall, so you can read the route before you climb it
+const TYPE_COLOURS = { edge: '#ff8a3d', crimp: '#ff5d6c', sloper: '#62d69e', blind: '#b38cff', dyno: '#ffd23d', match: '#5fd4d8' };
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const ease = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
 const lerp = (a, b, k) => a + (b - a) * k;
@@ -37,18 +38,20 @@ export function layout(w, h) {
 }
 
 export class Scene {
-  constructor(route) {
+  constructor(route, run) {
     this.route = route;
-    this.tl = timeline(route);
+    this.run = run;
+    this.tl = run.tl; // the run's own timeline, so match targets set during the climb are seen here
     this.rand = rng(seedOf(route.id));
     // stops: the start ledge, then each hold followed by its jug
     this.stops = [{ kind: 'start' }];
     route.holds.forEach((h, i) => {
-      this.stops.push({ kind: 'hold', index: i, colour: HOLD_COLOURS[i % HOLD_COLOURS.length], size: 0.75 + this.rand() * 0.4, shape: this.rand() });
+      const type = h.type || 'edge';
+      this.stops.push({ kind: 'hold', index: i, type, colour: TYPE_COLOURS[type], size: 0.75 + this.rand() * 0.4, shape: this.rand() });
       if (i < route.holds.length - 1) this.stops.push({ kind: 'rest', index: i });
     });
     this.stops.forEach((s, i) => { s.x = i === 0 ? 0.5 : 0.28 + this.rand() * 0.44; s.y = i; });
-    this.top = Math.max(0.8, Math.max(...route.holds.map((h) => Math.max(h.from, h.to ?? h.from) + (h.wave || 0))) + 0.2);
+    this.top = Math.max(0.8, Math.max(...route.holds.map((h) => Math.max(h.from, h.to ?? h.from) + (h.wave || 0) + (h.type === 'sloper' ? HOLD_TYPES.sloper.drift : 0) + (h.type === 'dyno' ? 0.08 : 0))) + 0.2);
     this.cam = 0;
     this.climber = { stop: 0, from: 0, k: 1, shake: 0, fall: 0, fallV: 0 };
     this.particles = [];
@@ -74,6 +77,7 @@ export class Scene {
       this.dust(c.stop, 14);
     }
     if (e.type === 'lock') this.flash = { colour: C.ok, a: 0.22, decay: 2.5 };
+    if (e.type === 'stick') { this.flash = { colour: TYPE_COLOURS.dyno, a: 0.35, decay: 2 }; this.dust(this.climber.stop, 30, true); }
     if (e.type === 'slip') { c.shake = 1; this.flash = { colour: C.danger, a: 0.3, decay: 2 }; }
     if (e.type === 'holdDone') {
       const pct = Math.round(e.accuracy * 100);
@@ -280,13 +284,40 @@ export class Scene {
     g.fillStyle = state === 'done' ? '#77706a' : s.colour;
     g.globalAlpha = state === 'next' ? 0.75 : 1;
     g.beginPath();
-    // a crimp-ish rail: flat top edge, rounded underside, a slight twist per hold
     g.rotate((s.shape - 0.5) * 0.5);
-    g.moveTo(-r * 1.3, -r * 0.2);
-    g.quadraticCurveTo(0, -r * 0.55, r * 1.3, -r * 0.2);
-    g.quadraticCurveTo(r * 1.4, r * 0.7, 0, r * 0.8);
-    g.quadraticCurveTo(-r * 1.4, r * 0.7, -r * 1.3, -r * 0.2);
+    if (s.type === 'sloper') {
+      // a big round dome
+      g.ellipse(0, r * 0.4, r * 1.7, r * 1.2, 0, Math.PI, Math.PI * 2);
+      g.closePath();
+    } else if (s.type === 'crimp') {
+      // a thin rail
+      g.moveTo(-r * 1.2, -r * 0.15);
+      g.lineTo(r * 1.2, -r * 0.15);
+      g.quadraticCurveTo(r * 1.3, r * 0.3, 0, r * 0.35);
+      g.quadraticCurveTo(-r * 1.3, r * 0.3, -r * 1.2, -r * 0.15);
+    } else if (s.type === 'dyno') {
+      // a jug far out of reach: a chunky horn
+      g.moveTo(-r * 1.1, 0);
+      g.quadraticCurveTo(0, -r * 1.3, r * 1.1, 0);
+      g.quadraticCurveTo(r * 0.6, r * 1.0, 0, r * 0.9);
+      g.quadraticCurveTo(-r * 0.6, r * 1.0, -r * 1.1, 0);
+    } else if (s.type === 'blind' || s.type === 'match') {
+      // a pocket: a rounded block with a dark hole
+      g.ellipse(0, 0, r * 1.25, r * 0.95, 0, 0, Math.PI * 2);
+    } else {
+      // an edge: flat top, rounded underside
+      g.moveTo(-r * 1.3, -r * 0.2);
+      g.quadraticCurveTo(0, -r * 0.55, r * 1.3, -r * 0.2);
+      g.quadraticCurveTo(r * 1.4, r * 0.7, 0, r * 0.8);
+      g.quadraticCurveTo(-r * 1.4, r * 0.7, -r * 1.3, -r * 0.2);
+    }
     g.fill();
+    if (s.type === 'blind' || s.type === 'match') {
+      g.fillStyle = 'rgba(0,0,0,0.55)';
+      g.beginPath();
+      g.ellipse(0, -r * 0.1, r * 0.6, r * 0.35, 0, 0, Math.PI * 2);
+      g.fill();
+    }
     g.shadowBlur = 0;
     g.fillStyle = 'rgba(255,255,255,0.25)';
     g.beginPath();
@@ -452,13 +483,15 @@ export class Scene {
     g.fillStyle = C.muted;
     g.font = `600 ${u * 4}px 'Barlow Condensed', sans-serif`;
     const n = this.route.holds.length;
-    const label = phase.kind === 'start' ? 'GET READY' : holding ? `HOLD ${phase.index + 1} OF ${n}` : `JUG · NEXT ${phase.index + 2} OF ${n}`;
+    const typeName = holding ? HOLD_TYPES[phase.type].label.toUpperCase() : '';
+    const label = phase.kind === 'start' ? 'GET READY' : holding ? `${typeName} · HOLD ${phase.index + 1} OF ${n}` : `JUG · NEXT ${phase.index + 2} OF ${n}`;
     g.fillText(label, P.x + pad, top0 + u * 4);
     g.font = `700 ${big}px 'Barlow Condensed', sans-serif`;
     if (holding) {
-      const tgt = targetAt(phase, run.t);
-      g.fillStyle = C.amber;
-      g.fillText(`${Math.round(tgt * 100)}%`, P.x + pad, top0 + u * 4 + big);
+      const tgt = targetAt(phase, run.t, run);
+      g.fillStyle = TYPE_COLOURS[phase.type] === TYPE_COLOURS.edge ? C.amber : TYPE_COLOURS[phase.type];
+      const text = phase.type === 'match' ? `= Hold ${phase.ref + 1}` : phase.type === 'dyno' ? `${Math.round(tgt * 100)}%+` : `${Math.round(tgt * 100)}%`;
+      g.fillText(text, P.x + pad, top0 + u * 4 + big);
     } else {
       g.fillStyle = C.chalk;
       g.fillText(phase.kind === 'start' ? 'Hands on' : 'Shake out', P.x + pad, top0 + u * 4 + big);
@@ -507,19 +540,27 @@ export class Scene {
     g.beginPath();
     g.rect(T.x, T.y, T.w, T.h);
     g.clip();
-    const band = (half, colour) => {
-      g.fillStyle = colour;
+    // hidden: a blind or match hold's target and trace stay hidden until the hold is over
+    const hiddenAt = (t) => { const q = phaseAt(this.tl, Math.max(0, t)); return q.kind === 'hold' && q.hidden && run.t < q.end && t >= q.start + q.reveal; };
+    const band = (inner, alpha) => {
       const top = [], bot = [];
+      let colour = null;
       for (let t = run.t - past; t <= run.t + ahead; t += 0.05) {
         const p = phaseAt(this.tl, Math.max(0, t));
-        if (p.kind !== 'hold') { if (top.length) flush(); continue; }
-        const v = targetAt(p, t);
-        top.push([X(t), Y(v + half)]);
-        bot.push([X(t), Y(v - half)]);
+        if (p.kind !== 'hold' || hiddenAt(t) || (p.type === 'match' && run.t < p.start)) { flush(); continue; }
+        const c = rgba(TYPE_COLOURS[p.type] === TYPE_COLOURS.edge ? C.amber : TYPE_COLOURS[p.type], alpha);
+        if (colour && c !== colour) flush();
+        colour = c;
+        const v = targetAt(p, t, run);
+        const lo = p.type === 'dyno' ? (inner ? -0.02 : -0.02) : -(inner ? Math.min(TUNING.perfectHalf, p.half * 0.4) : p.half);
+        const hi = p.type === 'dyno' ? (inner ? 0.02 : 0.08) : -lo;
+        top.push([X(t), Y(v + hi)]);
+        bot.push([X(t), Y(v + lo)]);
       }
       flush();
       function flush() {
         if (top.length > 1) {
+          g.fillStyle = colour;
           g.beginPath();
           top.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
           for (let i = bot.length - 1; i >= 0; i--) g.lineTo(bot[i][0], bot[i][1]);
@@ -530,8 +571,8 @@ export class Scene {
         bot.length = 0;
       }
     };
-    band(TUNING.bandHalf, 'rgba(255,178,30,0.22)');
-    band(TUNING.perfectHalf, 'rgba(255,178,30,0.45)');
+    band(false, 0.22);
+    band(true, 0.45);
     // rest stretches: a soft blue floor zone
     for (const p of this.tl) {
       if (p.kind === 'hold' || p.end < run.t - past || p.start > run.t + ahead) continue;
@@ -545,7 +586,12 @@ export class Scene {
     g.lineWidth = u * 0.9;
     g.lineJoin = 'round';
     g.beginPath();
-    this.trace.forEach(([t, v], i) => (i ? g.lineTo(X(t), Y(v)) : g.moveTo(X(t), Y(v))));
+    let pen = false;
+    for (const [t, v] of this.trace) {
+      if (hiddenAt(t)) { pen = false; continue; }
+      if (pen) g.lineTo(X(t), Y(v)); else g.moveTo(X(t), Y(v));
+      pen = true;
+    }
     g.stroke();
     g.restore();
     // now line and puck
@@ -555,8 +601,35 @@ export class Scene {
     g.moveTo(nowX, T.y);
     g.lineTo(nowX, T.y + T.h);
     g.stroke();
-    const err = holding ? f - targetAt(phase, run.t) : 0;
-    const good = holding ? Math.abs(err) <= TUNING.bandHalf : f < 0.15;
+    if (isHidden(phase, run.t)) {
+      // by feel: no puck, no number, nothing that gives the answer away
+      g.textAlign = 'center';
+      g.fillStyle = TYPE_COLOURS[phase.type];
+      g.font = `700 ${u * 9}px 'Barlow Condensed', sans-serif`;
+      g.fillText('BY FEEL', T.x + T.w / 2, T.y + T.h / 2);
+      g.font = `600 ${u * 3.6}px 'Barlow Condensed', sans-serif`;
+      g.fillStyle = C.muted;
+      g.fillText(phase.type === 'match' ? `Pull what you pulled on hold ${phase.ref + 1}` : 'Keep the same force', T.x + T.w / 2, T.y + T.h / 2 + u * 6);
+      g.textAlign = 'left';
+      return;
+    }
+    if (!holding) {
+      // on a jug: what's coming next
+      const next = this.tl.find((q) => q.kind === 'hold' && q.start >= run.t);
+      if (next) {
+        const ty = HOLD_TYPES[next.type];
+        g.fillStyle = TYPE_COLOURS[next.type];
+        g.font = `700 ${u * 4.4}px 'Barlow Condensed', sans-serif`;
+        g.fillText(`NEXT: ${ty.label.toUpperCase()}`, T.x + u * 2.5, T.y + u * 6);
+        g.fillStyle = C.muted;
+        g.font = `600 ${u * 3.4}px 'Barlow Condensed', sans-serif`;
+        g.fillText(ty.blurb, T.x + u * 2.5, T.y + u * 10.5);
+      }
+    }
+    const err = holding ? f - targetAt(phase, run.t, run) : 0;
+    const dyno = holding && phase.type === 'dyno';
+    const stuck = dyno && run.holds[phase.index].stuck;
+    const good = dyno ? stuck : holding ? Math.abs(err) <= phase.half : f < 0.15;
     const puck = good ? C.ok : holding ? C.danger : C.chalk;
     g.save();
     g.shadowColor = puck;
@@ -572,7 +645,11 @@ export class Scene {
     const live = `${Math.round(clamp(f, 0, 9.99) * 100)}%`;
     const ly = clamp(Y(f) - u * 3, T.y + u * 8, T.y + T.h - u * 1);
     g.fillText(live, nowX - u * 4 - g.measureText(live).width, ly);
-    if (holding && !good && run.t - phase.start > 0.3) {
+    if (dyno && !stuck) {
+      g.fillStyle = TYPE_COLOURS.dyno;
+      g.font = `700 ${u * 5}px 'Barlow Condensed', sans-serif`;
+      g.fillText('▲ BURST', nowX + u * 4, Y(f) - u * 2);
+    } else if (holding && !dyno && !good && run.t - phase.start > 0.3) {
       const up = err < 0;
       g.fillStyle = C.danger;
       g.font = `700 ${u * 5}px 'Barlow Condensed', sans-serif`;
@@ -612,4 +689,9 @@ function round(g, x, y, w, h, r) {
   g.arcTo(x, y + h, x, y, r);
   g.arcTo(x, y, x + w, y, r);
   g.closePath();
+}
+
+function rgba(hex, a) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`;
 }
