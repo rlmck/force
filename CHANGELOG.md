@@ -2,6 +2,12 @@
 
 `APP_VERSION` (core.js) and `package.json` follow the release. `VERSION` in `site/sw.js` gets a `-n` suffix that is bumped on every deploy.
 
+## 1.14.0 (sw `force-1.14.0-1`)
+
+- **Portland from 1 m LIDAR**: the Environment Agency's 1 m terrain and surface models (`tools/portland/build_ea.py`). The island grid now comes from them, and each crag has a 1 m patch of its cliff, undercliff and shore, so detached blocks and boulders are their real shape: Battleship's fin stands off the face with the gully behind it, and the Fallen Slab lies on the shore at Blacknor Beach. Cliff faces get bedded, streaked Portland stone in the shader. The patches drop to half resolution when far off.
+- **Areas and sectors**: crags roll up into areas. Blacknor holds Blacknor Beach (Fallen Slab Arête, 3a ★★★, on the real slab) and Blacknor South; the climbs list is grouped by sector.
+- **See the climb before you start**: tapping a climb flies to its spot on the rock and draws its line up the face; a Climb button starts it. Climbs sit on the steepest rock at their sector, spread along the face in guidebook order (an approximation until we have each line's real position).
+
 ## 1.13.0 (sw `force-1.13.0-1`)
 
 - **A new climber** (`rig3d.js`): a real skeleton with fixed bone lengths and 3D two-bone IK, so arms and legs no longer stretch or fold oddly. Elbows drop and knees frog out to the sides; if a hold is out of reach the body moves up to it on straight arms. Helmet, harness with leg loops and gear, chalk bag, shoes that point into the rock. Footholds sit a bit higher, so the legs bend.
