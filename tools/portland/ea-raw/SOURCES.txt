@@ -22,12 +22,26 @@ Request per tile (example):
   <wcs>?service=WCS&version=2.0.1&request=GetCoverage&CoverageId=<id>&format=image/tiff
        &subset=E(367000,368000)&subset=N(070000,071000)&geotiff:compression=Deflate
 
-Aerial photography: NOT included. The EA "Vertical Aerial Photography" dataset
-has no public WMS; imagery is only offered as ECW files through the survey
-download portal (https://environment.data.gov.uk/DefraDataDownload/?Mode=survey).
-Its index (WFS survey-index-files, layer Vertical_photography_index_catalogue)
-shows full Portland cover at 10 cm RGBN from 2014-09/11, and 10 cm IRRGBN
-from 2023-11-03 for the north of the island only (SY6575, SY6674-75, SY6773-75, SY6873-75).
+photo/25cm/  EA Vertical Aerial Photography, 2014, 10 cm RGBN orthophotos
+      Downloaded 2026-12-18 from the survey download service
+      (https://environment.data.gov.uk/survey; product vertical_aerial_photography_tiles_rgbn,
+      2014, 0.1 m, 5 km squares SY6565 and SY6570), one request at a time.
+      Converted with GDAL 3.13.3 (QGIS 3.44 build, ECW SDK 5.5): all 29 frames mosaicked
+      (bands 1-3 = RGB, NIR dropped, 0 = nodata), then each 1 km square cut north-up in
+      EPSG:27700 as a 4000 x 4000 px JPEG (25 cm/px, average resampling, quality 88).
+      E367_N070.jpg covers E 367000-368000, N 070000-071000; pixel (0,0) is the NW corner.
+      Flown 9 Sep 2014, except the northern frames (most of N073-N074 and E366_N074,
+      E369_N073), which are 24 Nov 2014 and sit on top where both exist.
+      COVERAGE GAP: the 2014 flight lines stop at about E 368500-369000, so the east side
+      of the island (E369-E371, N068-N072, most of E369_N073) has NO EA vertical photography
+      in any year (checked against the WFS index survey-index-files /
+      Vertical_photography_index_catalogue and the Feb 2014 IRRGB and Nov 2023 sets).
+      Black (near 0,0,0) areas in a tile are no-data, not ground. Tiles that came out
+      entirely black are not included: 16 of the 35 squares are present.
+      Not used: Feb 2014 IRRGB (same east limit, winter colours) and Nov 2023 IRRGBN
+      (north of the island only).
+      Attribution: Contains Environment Agency data, (c) Environment Agency copyright
+      and/or database right 2014, OGL v3.
 
 Licence: Open Government Licence v3.0
   https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/
