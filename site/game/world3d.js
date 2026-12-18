@@ -42,7 +42,7 @@ let shared = null;
 export function webglOK() {
   try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch { return false; }
 }
-function renderer() {
+export function renderer() {
   if (shared) return shared;
   const canvas = document.createElement('canvas');
   canvas.id = 'world';

@@ -5,6 +5,8 @@
 // Grip, pump and every hold type's numbers are game tuning for feel. They are not a physiological
 // model, and they still need checking on the real scale.
 
+import { PORTLAND_CRAGS } from './crags.js';
+
 export const TUNING = Object.freeze({
   perfectHalf: 0.02, // within ± 2 % of target scores full marks (less on narrow bands)
   settle: 0.8, // s at the start of each hold that isn't scored: reaction time plus scale lag
@@ -66,7 +68,61 @@ export const CRAGS = Object.freeze([
   },
 ]);
 
-export const allRoutes = () => CRAGS.flatMap((c) => c.routes.map((r) => ({ ...r, crag: c.id })));
+// ---- Portland ------------------------------------------------------------------------------------
+// The real crags and classic climbs (crags.js). Each climb's holds are made from its grade: harder
+// grades pull a bigger share of your max, crimps come in on the walls, slopers on the slabs, and
+// from 6b+ the crux is a dyno. No blind or match holds here.
+
+const GRADES = ['3', '3+', '4a', '4b', '4c', '5a', '5b', '5c', '6a', '6a+', '6b', '6b+', '6c', '6c+', '7a', '7a+', '7b', '7b+', '7c'];
+/** A sport grade as 0 (3) to 1 (7c). */
+export const gradeLevel = (g) => Math.max(0, GRADES.indexOf(g)) / (GRADES.length - 1);
+const seedOf = (s) => [...s].reduce((a, c) => (Math.imul(a, 31) + c.charCodeAt(0)) >>> 0, 7);
+const round20 = (x) => Math.round(x * 20) / 20; // to the nearest 5 %
+
+/** Fit holds to about a minute: trim the longest if even 3 s rests overrun, then share the rest out. */
+function fitMinute(holds, secs = 60) {
+  const minRests = 3 * (holds.length - 1);
+  while (TUNING.lead + holds.reduce((a, h) => a + h.secs, 0) + minRests > secs + 3) holds.reduce((m, h) => (h.secs > m.secs ? h : m)).secs--;
+  const work = holds.reduce((a, h) => a + h.secs, 0);
+  const restEach = Math.min(8, Math.max(3, Math.round((secs - TUNING.lead - work) / (holds.length - 1))));
+  holds.forEach((h, i) => { if (i < holds.length - 1) h.rest = restEach; });
+  return holds;
+}
+
+/** A minute-long climb for a real route, from its grade and the crag's style (slab, wall or steep). */
+export function climbFromGrade(id, grade, style = 'wall') {
+  const d = gradeLevel(grade);
+  const r = mulberry32(seedOf(id));
+  const base = 0.18 + d * 0.36;
+  const n = d < 0.3 ? 4 : 5;
+  const crux = 1 + Math.floor(r() * (n - 2));
+  const holds = [];
+  for (let i = 0; i < n; i++) {
+    const roll = r();
+    let type = style === 'slab' ? (roll < 0.5 ? 'sloper' : 'edge') : style === 'steep' ? (roll < 0.4 ? 'crimp' : 'edge') : (roll < 0.25 ? 'crimp' : roll < 0.45 ? 'sloper' : 'edge');
+    if (d < 0.3 && type === 'crimp') type = 'edge';
+    let from = base + (r() - 0.5) * 0.08;
+    if (i === crux) {
+      if (d >= 0.55) { type = 'dyno'; from = Math.min(0.8, base + 0.25); } else { type = d > 0.35 ? 'crimp' : 'edge'; from = base + 0.1; }
+    }
+    if (type === 'sloper') from = Math.max(0.2, from);
+    from = round20(Math.max(0.12, from));
+    const extra = style === 'steep' ? 2 : 0;
+    const secs = type === 'dyno' ? 3 : type === 'crimp' ? 6 + Math.floor(r() * 2) : type === 'sloper' ? 10 + Math.floor(r() * 3) + extra : 9 + Math.floor(r() * 3) + extra;
+    const h = { type, from, secs };
+    if (i === n - 1 && type === 'edge' && d > 0.5) h.to = round20(Math.min(0.8, from + 0.08));
+    holds.push(h);
+  }
+  return fitMinute(holds);
+}
+
+export const PORTLAND = Object.freeze(PORTLAND_CRAGS.map((c) => Object.freeze({
+  id: c.id, name: c.name, blurb: c.blurb, access: c.access, lat: c.lat, lon: c.lon, faces: c.faces,
+  routes: c.climbs.map(([name, grade, stars], i) => ({ id: `${c.id}-${i + 1}`, name, grade, ukcStars: stars, holds: climbFromGrade(`${c.id}-${i + 1}`, grade, c.style) })),
+})));
+
+export const allRoutes = () => [...PORTLAND, ...CRAGS].flatMap((c) => c.routes.map((r) => ({ ...r, crag: c.id })));
+export const cragOf = (id) => PORTLAND.find((c) => c.routes.some((r) => r.id === id)) || CRAGS.find((c) => c.routes.some((r) => r.id === id)) || null;
 export const routeSeconds = (route) => TUNING.lead + route.holds.reduce((a, h, i) => a + h.secs + (i < route.holds.length - 1 ? h.rest ?? 6 : 0), 0);
 const typeOf = (h) => HOLD_TYPES[h.type] || HOLD_TYPES.edge;
 
@@ -333,7 +389,7 @@ export function weeklyRoute(year, week) {
   const pick = (xs) => xs[Math.floor(r() * xs.length)];
   const between = (a, b) => Math.round((a + r() * (b - a)) * 20) / 20; // to the nearest 5 %
   // five holds, at least three types, never two dynos in a row; a match repeats an earlier edge or sloper
-  const pool = ['edge', 'edge', 'crimp', 'sloper', 'blind', 'dyno', 'match'];
+  const pool = ['edge', 'edge', 'crimp', 'sloper', 'sloper', 'dyno'];
   const holds = [];
   for (let i = 0; i < 5; i++) {
     let type = i === 0 ? pick(['edge', 'sloper']) : pick(pool);
@@ -349,14 +405,14 @@ export function weeklyRoute(year, week) {
     if (type === 'match') { const ref = pick(refs); Object.assign(h, { ref, from: holds[ref].from, secs: 10 }); }
     holds.push(h);
   }
-  if (new Set(holds.map((h) => h.type)).size < 3) holds[holds.length - 1] = { type: 'blind', from: between(0.2, 0.4), secs: 10 };
-  // keep it near a minute: trim the longest holds if even 3 s rests would overrun
-  const minRests = 3 * (holds.length - 1);
-  while (TUNING.lead + holds.reduce((a, h) => a + h.secs, 0) + minRests > WEEKLY_SECS + 3) holds.reduce((m, h) => (h.secs > m.secs ? h : m)).secs--;
-  // what's left of the minute goes to the rests between holds, 3–8 s each
-  const work = holds.reduce((a, h) => a + h.secs, 0);
-  const restEach = Math.min(8, Math.max(3, Math.round((WEEKLY_SECS - TUNING.lead - work) / (holds.length - 1))));
-  holds.forEach((h, i) => { if (i < holds.length - 1) h.rest = restEach; });
+  // at least three types: swap repeated holds, from the end, for whichever of sloper, crimp and edge is missing
+  for (const type of ['sloper', 'crimp', 'edge']) {
+    if (new Set(holds.map((h) => h.type)).size >= 3 || holds.some((h) => h.type === type)) continue;
+    const count = (t) => holds.filter((h) => h.type === t).length;
+    const i = holds.findLastIndex((h) => h.type !== 'dyno' && count(h.type) > 1);
+    if (i >= 0) holds[i] = type === 'sloper' ? { type, from: between(0.25, 0.4), secs: 10 } : type === 'crimp' ? { type, from: between(0.35, 0.6), secs: 6 } : { type, from: between(0.2, 0.5), secs: 9 };
+  }
+  fitMinute(holds, WEEKLY_SECS);
   return { id: `w${year}-${String(week).padStart(2, '0')}`, name: `${pick(NAMES_A)} ${pick(NAMES_B)}`, weekly: { year, week }, holds };
 }
 export const thisWeeksRoute = (date = new Date()) => { const { year, week } = isoWeek(date); return weeklyRoute(year, week); };

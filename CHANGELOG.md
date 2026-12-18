@@ -2,6 +2,13 @@
 
 `APP_VERSION` (core.js) and `package.json` follow the release. `VERSION` in `site/sw.js` gets a `-n` suffix that is bumped on every deploy.
 
+## 1.12.0 (sw `force-1.12.0-1`)
+
+- Force Routes opens on **Portland in 3D**: the real island from the Environment Agency's LIDAR heights, coloured from a cloud-free Copernicus Sentinel-2 pass (July 2024), with the West Cliffs, the quarries, the Verne, Chesil Beach, the harbour walls and the Bill lighthouse. A drone loops the island past the crags; tap a crag and it flies out in front of that cliff.
+- **Six real crags with their classic climbs**: The Cuttings, Blacknor South, Cheyne Weares, Battleship, Wallsend South and Coastguard North, six climbs each, with names, grades and stars from the UKC logbook and each crag's access note from the BMC database. Each climb is a one-minute game version made from its grade (`climbFromGrade` in rules.js): harder grades pull more of your max, slabs bring slopers, walls crimps, and from 6b+ the crux is a dyno. All Portland climbs are open from the start.
+- No blind or match holds in the Portland climbs or the weekly route.
+- `tools/portland/build.py` rebuilds the terrain files in `site/game/portland/` from the open data.
+
 ## 1.11.0 (sw `force-1.11.0-1`)
 
 - Force Routes climbs are now **3D**: a pale, bedded limestone sea cliff in afternoon sun, boulders and sea below, a rigged climber with real shadows, quickdraws you clip as you pass the bolts, and a rope down to the belayer.

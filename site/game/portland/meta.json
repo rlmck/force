@@ -1,0 +1,14 @@
+{
+ "nx": 717,
+ "nz": 1106,
+ "step": 7.5,
+ "x0": -2758.830435549583,
+ "z0": -4201.812000000421,
+ "lon0": -2.437,
+ "lat0": 50.546,
+ "kx": 70739.24193716852,
+ "ky": 110574.0,
+ "hScale": 200.0,
+ "hOff": 50.0,
+ "credits": "Terrain: Environment Agency LIDAR via Tilezen terrain tiles (\u00a9 Environment Agency copyright and/or database right 2015, Open Government Licence). Colour: contains modified Copernicus Sentinel data 2024."
+}
