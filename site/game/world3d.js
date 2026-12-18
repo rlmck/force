@@ -151,7 +151,7 @@ export class World {
     // climber and game state
     this.pos = 0; // position along the hand holds (a float: whole numbers are on a hold)
     this.vis = 0; // the hold the climber is actually on: it moves in committed moves, not a glide
-    this.move = null; // the move under way: { i, u, dur, latched }
+    this.vel = 0; // how fast the body is moving along the holds
     this.sw = { x: 0, z: 0, vx: 0, vz: 0 }; // the body's swing after each latch, a damped spring
     this.lastRunT = 0;
     this.force = 0;
@@ -568,50 +568,45 @@ export class World {
 
     // the pose
     const last = this.pts.length - 1;
-    // Each move is committed and quick: once the pull has earned most of the next move, the climber
-    // loads, snaps the hand up and latches, then the body swings in under it. Behind (a scramble
-    // to the jug), the moves come faster.
-    if (this.fall) this.move = null;
-    else if (!this.move && this.vis < last && this.pos - this.vis >= 0.6) {
-      const behind = this.pos - this.vis;
-      this.move = { i: Math.round(this.vis), u: 0, dur: behind > 1.4 ? 0.3 : 0.46, latched: false };
+    // One flowing cycle per hand move, as real climbers move (feet up, stand up over the foot, a quick
+    // reach on a long arm, settle back onto straight arms), its phases overlapping. The pull earns
+    // progress (this.pos); the body follows it smoothly (this.vis), easing to a stop off target.
+    const want = clamp((this.pos - this.vis) * 3, 0, this.pos - this.vis > 1.2 ? 2.8 : 1.4);
+    this.vel = (this.vel || 0) + (want - (this.vel || 0)) * damp(dt, 0.22);
+    if (this.fall) { this.vis = this.pos; this.vel = 0; }
+    else this.vis = Math.min(this.pos, last, this.vis + this.vel * dt);
+    let from = Math.min(last, Math.floor(this.vis + 1e-6));
+    const u = from >= last ? 0 : this.vis - from;
+    const lead = from % 2 ? 'l' : 'r', side = lead === 'l' ? -1 : 1;
+    const stand = smooth(0.12, 0.58, u) * (1 - smooth(0.82, 1, u));
+    const limbs = {
+      kLead: smooth(0.55, 0.8, u), kTrail: smooth(0.8, 1, u),
+      kFootL: lead === 'l' ? smooth(0, 0.3, u) : smooth(0.25, 0.52, u),
+      kFootR: lead === 'r' ? smooth(0, 0.3, u) : smooth(0.25, 0.52, u),
+    };
+    // the hand lands: a soft settle, a little chalk and a sway
+    if (u >= 0.8 && (this.lastU ?? 0) < 0.8 && this.vel > 0.05) {
+      this.sw.vx += side * 0.35; this.sw.vz += 0.25;
+      this.lockPulse = Math.max(this.lockPulse, 0.6);
+      this.latchPuff = true;
+      this.flowEvents.push({ type: 'latch' });
     }
-    let from, k;
-    if (this.move) {
-      const mv = this.move;
-      mv.u = Math.min(1, mv.u + dt / mv.dur);
-      // a beat of loading, then the reach accelerates and brakes onto the hold
-      const q = clamp((mv.u - 0.18) / 0.82, 0, 1);
-      k = 1 - Math.pow(1 - q, 3);
-      from = mv.i;
-      if (!mv.latched && mv.u > 0.62) {
-        mv.latched = true;
-        const side = mv.i % 2 ? -1 : 1;
-        this.sw.vx += side * 0.9; this.sw.vz += 0.5;
-        this.lockPulse = 1;
-        this.shakeAmp = Math.max(this.shakeAmp, 0.35);
-        this.latchPuff = true;
-        this.flowEvents.push({ type: 'latch' });
-      }
-      if (mv.u >= 1) { this.vis = mv.i + 1; this.move = null; from = Math.min(last, this.vis); k = 0; }
-    } else {
-      if (this.fall) this.vis = Math.floor(this.pos);
-      from = Math.min(last, Math.round(this.vis));
-      k = 0;
-    }
+    this.lastU = u;
+    let k = 0;
     if (from >= last) { from = last; k = 1; }
     const to = Math.min(last, from + 1);
-    // getting ready for the next move: weight shifts in and down as the pull earns it
-    const load = this.move ? Math.max(0, 1 - this.move.u / 0.3) * 0.8 : clamp((this.pos - this.vis) / 0.6, 0, 1) * (ph.kind === 'hold' ? 1 : 0);
     const S = this.sw;
     S.vx += (-S.x * 38 - S.vx * 5.5) * dt; S.vz += (-S.z * 38 - S.vz * 5.5) * dt;
     S.x += S.vx * dt; S.z += S.vz * dt;
     const P = (p) => ({ x: p.x, y: -p.y });
     const feetA = this.feetFor(from).map(P), feetB = this.feetFor(to).map(P);
-    const resting = (ph.kind === 'rest' || ph.kind === 'start' || (run.done && !run.fell)) && this.pos >= goal - 0.001 && !this.move;
+    const resting = (ph.kind === 'rest' || ph.kind === 'start' || (run.done && !run.fell)) && this.pos >= goal - 0.001 && this.vis >= this.pos - 0.02;
     const pose = solvePose({
       U: 0.058, t, k, from: P(this.pts[from]), to: P(this.pts[to]), fromFeet: feetA, toFeet: feetB,
-      lead: from % 2 ? 'l' : 'r', f: ph.kind === 'hold' ? this.force : 0.15, pump: run.pump, resting,
+      lead, f: ph.kind === 'hold' ? this.force : 0.15, pump: run.pump, resting,
+      ...(from < last && !this.fall ? limbs : {}),
+      // long arms by default; they bend at the top of a push and when over-gripping
+      bend: resting ? 0.04 : 0.06 + stand * 0.12 + (this.over || 0) * 0.32,
       restAge: ph.kind === 'rest' ? run.t - ph.start - 0.6 : 0, restHand: ph.index % 2 ? 'l' : 'r',
       cut: this.cut > 0.5, fall: !!this.fall, shake: this.shake,
     });
@@ -653,7 +648,8 @@ export class World {
     this.under = lerp(this.under || 0, under, damp(dt, 0.2));
     this.over = lerp(this.over || 0, over, damp(dt, 0.2));
     const tremor = this.over * 0.02 * Math.sin(t * 53);
-    const swing = new THREE.Vector3(S.x * 0.12, -load * 0.07, S.z * 0.1 - load * 0.06 + this.under * 0.16);
+    // standing up: hips rise over the stepping foot and come in to the wall; hanging: low and out
+    const swing = new THREE.Vector3(S.x * 0.12 + side * stand * 0.12, stand * 0.16 - this.under * 0.05, S.z * 0.1 - stand * 0.09 + this.under * 0.16);
     const look = this.pts[Math.min(last, to + 1)];
     const R = this.rig.pose({
       hands: { l: Wl(pose.armL.end, 0.06), r: Wl(pose.armR.end, 0.06) },

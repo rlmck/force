@@ -35,8 +35,9 @@ export function solvePose(s) {
   const A1 = U * 4.9, A2 = U * 4.6; // upper arm, forearm
   const L1 = U * 6.2, L2 = U * 6.0; // thigh, shin
   const k = s.k;
-  const kl = ease(clamp(k / 0.55, 0, 1));
-  const kt = ease(clamp((k - 0.45) / 0.55, 0, 1));
+  // the 3D climb times each limb itself (kLead, kTrail, kFootL, kFootR); the 2D scene uses k alone
+  const kl = s.kLead ?? ease(clamp(k / 0.55, 0, 1));
+  const kt = s.kTrail ?? ease(clamp((k - 0.45) / 0.55, 0, 1));
   const slot = (hold, side) => add(hold, side === 'l' ? -U * 1.25 : U * 1.25, -U * 0.5);
   const arc = (a, b, q) => add(lerpP(a, b, q), 0, -Math.sin(q * Math.PI) * U * 2.6);
   const lead = s.lead, trail = lead === 'l' ? 'r' : 'l';
@@ -51,7 +52,7 @@ export function solvePose(s) {
   }
   const grip = mid(hands.l, hands.r);
   // pulling harder bends the arms and lifts the body; a slip wobbles it
-  const bend = s.resting ? 0.04 : clamp(s.f, 0, 1.1) * 0.42;
+  const bend = s.bend ?? (s.resting ? 0.04 : clamp(s.f, 0, 1.1) * 0.42);
   const wob = s.shake * Math.sin(t * 22) * U * 0.9;
   const sway = Math.sin(t * 0.9) * U * 0.35;
   const shoulderC = add(grip, wob + sway, (A1 + A2) * (0.93 - bend));
@@ -80,8 +81,10 @@ export function solvePose(s) {
 
   // feet on footholds, moving after the hands; dangling when cut loose
   const kf = ease(clamp((k - 0.5) / 0.5, 0, 1));
-  let lF = lerpP(s.fromFeet[0], s.toFeet[0], kf), rF = lerpP(s.fromFeet[1], s.toFeet[1], kf);
-  if (kf > 0 && kf < 1) { lF = add(lF, 0, -Math.sin(kf * Math.PI) * U * 2); }
+  const kfL = s.kFootL ?? kf, kfR = s.kFootR ?? kf;
+  let lF = lerpP(s.fromFeet[0], s.toFeet[0], kfL), rF = lerpP(s.fromFeet[1], s.toFeet[1], kfR);
+  if (kfL > 0 && kfL < 1) lF = add(lF, 0, -Math.sin(kfL * Math.PI) * U * 2);
+  if (kfR > 0 && kfR < 1) rF = add(rF, 0, -Math.sin(kfR * Math.PI) * U * 2);
   if (s.cut || s.fall) {
     const swing = Math.sin(t * 3.1) * U * 2.2;
     lF = add(lH, -U * 1.5 + swing, (L1 + L2) * 0.92);

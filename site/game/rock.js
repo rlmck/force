@@ -43,9 +43,14 @@ export function rockMaterial({ map = null, vertexColors = false, toWorld = null,
         float streak = smoothstep(0.35, 0.75, vn(vec2(fp.x * 0.45, fp.y * 0.03 + vn(fp * 0.15) * 0.6)));
         float blotch = vn(fp * 0.35) * 0.6 + vn(fp * 1.1) * 0.4;
         float grain = vn(fp * 2.5) * 0.5 + vn(fp * 9.0) * 0.5;
-        vec3 stone = mix(vec3(0.86, 0.82, 0.74), vec3(0.70, 0.69, 0.66), tone) * (0.86 + 0.18 * grain);
+        // each bed its own colour, as on the West Cliffs: mostly pale grey, some ochre and buff,
+        // the odd dark grey band; blended a little within the bed so it isn't flat paint
+        vec3 pale = vec3(0.80, 0.79, 0.75), ochre = vec3(0.80, 0.64, 0.42), dark = vec3(0.44, 0.44, 0.43);
+        vec3 bedC = tone < 0.5 ? pale : tone < 0.8 ? ochre : dark;
+        bedC = mix(bedC, pale, 0.25 * vn(fp * vec2(0.08, 0.6) + layer));
+        vec3 stone = bedC * (0.86 + 0.18 * grain);
         stone *= (1.0 - 0.16 * seam * smoothstep(0.3, 0.7, vn(fp * vec2(0.25, 1.0)))) * (0.7 + 0.5 * blotch);
-        stone = mix(stone, vec3(0.36, 0.36, 0.35), streak * 0.62);
+        stone = mix(stone, vec3(0.30, 0.31, 0.31), streak * 0.7);
         stone = mix(stone, vec3(0.78, 0.55, 0.26), smoothstep(0.82, 0.95, vn(fp * 1.3 + 7.0)) * 0.35); // lichen
         diffuseColor.rgb = mix(diffuseColor.rgb, stone, wall * 0.9);
         // relief for the lighting: the lip of each bed, and pocketed, grainy stone

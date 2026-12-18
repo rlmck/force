@@ -2,6 +2,11 @@
 
 `APP_VERSION` (core.js) and `package.json` follow the release. `VERSION` in `site/sw.js` gets a `-n` suffix that is bumped on every deploy.
 
+## 1.18.0 (sw `force-1.18.0-1`)
+
+- **Climbing as climbers move**: the staged moves are gone. Each hand move is one flowing cycle with overlapping phases: feet step up, the climber stands up over the high foot with the hips coming in, a quick reach on a long arm, then a soft settle back onto straight arms. The pull earns progress and the body follows it smoothly, easing to a stop off target. Arms stay long, bending at the top of a push and when over-gripping. (Movement model: Force Routes: how the climber moves.)
+- **Portland rock colours** from a photo of the West Cliffs: beds of pale grey, ochre and the odd dark grey band, with darker water streaks.
+
 ## 1.17.0 (sw `force-1.17.0-1`)
 
 - **Committed moves**: the climber no longer glides up the rock. Each move is earned by the pull, then done fast: a beat of loading, a snap of the hand, a latch with a thud, a puff of chalk and a hold flash, and the body swings in under it on a spring. Falling behind (a scramble to the jug) makes the moves quicker.
