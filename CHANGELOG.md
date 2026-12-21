@@ -2,6 +2,10 @@
 
 `APP_VERSION` (core.js) and `package.json` follow the release. `VERSION` in `site/sw.js` gets a `-n` suffix that is bumped on every deploy.
 
+## 1.20.0 (sw `force-1.20.0-1`)
+
+- **Force Routes removed**: Ross scrapped the climbing game (21 Dec 2026). `/game/`, its tests and the Portland map tools are gone; the training app is unchanged. Versions 1.7.0 to 1.19.0 below were game releases, kept here as history.
+
 ## 1.19.0 (sw `force-1.19.0-1`)
 
 - **Real aerial photos**: the Environment Agency's 2014 vertical aerial photography (25 cm, converted on Ross's laptop with QGIS's GDAL) now colours the island and the crag patches wherever the flight reached: the whole west side, Blacknor, Battleship, Wallsend, Cheyne and the Bill's west side. 1 m textures for every tile, 50 cm close up, 25 cm on the crag patches. The flight stops at about E369, so the far east keeps the shaded satellite colour. Black no-data areas are skipped. Steep faces still get made-up Portland stone, since a top-down photo smears down a wall.
