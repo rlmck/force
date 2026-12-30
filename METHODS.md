@@ -104,6 +104,13 @@ Optional: the same session, with a target that goes up a little each week (progr
 | Session that counts | At least **50 %** of the planned pulls counted (`donePct`) | **Inferred** |
 | Changing the target | Moves every week of the block by the same amount | **Inferred** |
 
+Checked against *The Rock Climber's Training Manual* (30 Dec 2026), which describes ARC as continuous climbing, not pulls on a scale:
+
+- A base-fitness phase lasts 2 to 4 weeks (p. 102), which fits a 3 or 4 week block.
+- Intensity is expected to rise slightly over the phase, slowly but steadily (p. 99). No figure is given, so the 5 % step stays Inferred.
+- Its novice plan mostly adds time: 2 × 20 min in the first week up to 3 × 30 min in the fourth (p. 101). This block adds weight instead, as Ross asked.
+- It gives no rule for a missed week or for how much of an ARC session must be done. Its hangboard rule is stricter than `donePct`: add weight once every rep of every set is done (p. 115).
+
 Only the target changes. Time, pull, rest and hands stay as you last set them. A single session can be done at any time and doesn't touch the block. The next block is offered from the last week's target.
 
 ### Detailed analysis
