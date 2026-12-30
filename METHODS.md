@@ -106,6 +106,25 @@ Optional: the same session, with a target that goes up a little each week (progr
 
 Only the target changes. Time, pull, rest and hands stay as you last set them. A single session can be done at any time and doesn't touch the block. The next block is offered from the last week's target.
 
+### Detailed analysis
+
+`analyzeArcRecording` works on every reading in real time, not on the planned pull windows. It never changes what counts. All thresholds are **Inferred** and live in the frozen `ARC_ANALYSIS`.
+
+| Rule | Value |
+|---|---|
+| Recording | Every reading from Start to the end, pauses included. Force is after tare; each tare is logged with its new zero |
+| Load | ∫ F dt over the readings (trapezoidal, real timestamps, never below zero), in kg·s. 5 kg for 10 s is 50 kg·s |
+| Lost signal | More than **1 s** between readings (`gap`). Nothing is filled in: that time adds no load and no pulling time, and is reported |
+| Pulling | Force above **20 %** of the target (`onPct`), and at least **0.5 kg** (`onMin`), or half the target if that is less |
+| A pull | From the force rising through that level to it falling back, at least **0.5 s** (`minPull`), whenever it happened. A dropout under **3 s** (`bridge`), and shorter than the rest, with a loaded reading either side stays one pull; a longer one cuts it |
+| Hand | From the planned pull whose middle is nearest on the session clock. None while paused, unless both hands are used |
+| Average | Load ÷ time with a signal. A pull's own average includes the load-in and letting go |
+| Wobble | SD ÷ mean of the readings, leaving out the first 1 s and last 0.5 s. Needs 5 readings |
+| Effort levels | Time from the pulling level to **60, 90, 110, 130 %** of the target, and over |
+| First and last third | Average over the first and last third of each hand's pulls, with at least 2 pulls in each |
+
+Totals cover the whole recording, so a pull made while paused is in them, and is marked as such. Sessions from before 1.24.0 use their saved `samples`, with pauses cut out.
+
 ## Max strength
 
 The Max strength mode runs Steve Bechtel's 3-6-9 ladders on the scale, as described at <https://strengthclimbing.com/steve-bechtels-3-6-9-ladders/> (Ross's choice, Dec 2026; it replaced the book's hangboard routines from 1.4.0). Rows marked **Inferred** are judgement calls, mostly where hangs on a hangboard had to be adapted to pulling on a scale. Every number is in `STRENGTH_DEFAULTS`; the editable ones are in `STRENGTH_INFERRED` (Settings → Max strength), and each session saves the values it used.

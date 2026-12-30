@@ -1,5 +1,5 @@
 // DOM helpers, formatting, gauge, charts, dialogs.
-import { KG_TO_N, repWindow } from './core.js';
+import { ARC_ANALYSIS, KG_TO_N, repWindow } from './core.js';
 import { settings } from './store.js';
 
 export function h(tag, attrs = {}, ...children) {
@@ -463,6 +463,138 @@ export function drawArcChart(canvas, a) {
   g.fillText('1', left, bottom + 6);
   g.textAlign = 'right';
   g.fillText(`pull ${a.pulls.length}`, w - 4, bottom + 6);
+}
+
+/** Pulls, pauses and lost signal shared by both ARC recording charts. x: time → px, y: kg → px. */
+function arcLayers(g, s, { x, y, top, bottom, from, to, line }) {
+  const { readings, pulls } = s;
+  const box = (a, b, fill) => {
+    if (b <= from || a >= to) return;
+    const x0 = x(Math.max(a, from));
+    g.fillStyle = fill;
+    g.fillRect(x0, top, Math.max(1, x(Math.min(b, to)) - x0), bottom - top);
+  };
+  for (const p of s.pauses) box(p.start, p.end, 'rgba(141,146,153,0.22)');
+  for (const q of s.gaps) box(q.start, q.end, 'rgba(255,100,100,0.25)');
+  let i = 0;
+  while (i < readings.length - 1 && readings[i + 1][0] < from) i++;
+  const shown = [];
+  for (; i < readings.length; i++) {
+    shown.push(readings[i]);
+    if (readings[i][0] > to) break;
+  }
+  const breaks = (a, b) => b[0] - a[0] > ARC_ANALYSIS.gap; // never draw across lost signal
+  let k = 0;
+  for (const p of pulls) {
+    if (p.end < from || p.start > to) continue;
+    while (k < shown.length && shown[k][0] < p.start) k++;
+    g.fillStyle = css(p.paused || !p.hand ? '--muted' : p.hand === 'R' ? '--glacier' : '--amber');
+    g.globalAlpha = line ? 0.55 : 0.85; // no outline when the whole session is squeezed in: it would hide the colours
+    let run = [[p.start, k && !breaks(shown[k - 1], shown[k] ?? shown[k - 1]) ? s.on : 0]];
+    const flush = () => {
+      if (run.length > 1) {
+        g.beginPath();
+        g.moveTo(x(run[0][0]), bottom);
+        for (const [t, f] of run) g.lineTo(x(t), y(f));
+        g.lineTo(x(run.at(-1)[0]), bottom);
+        g.fill();
+      }
+      run = [];
+    };
+    for (; k < shown.length && shown[k][0] <= p.end; k++) {
+      if (k && run.length && breaks(shown[k - 1], shown[k])) flush();
+      run.push(shown[k]);
+    }
+    if (!p.cut) run.push([p.end, s.on]);
+    flush();
+    g.globalAlpha = 1;
+  }
+  if (!line) return shown;
+  g.strokeStyle = css('--chalk');
+  g.lineWidth = line;
+  g.lineJoin = 'round';
+  g.beginPath();
+  shown.forEach((r, j) => (j && !breaks(shown[j - 1], r) ? g.lineTo(x(r[0]), y(r[1])) : g.moveTo(x(r[0]), y(r[1]))));
+  g.stroke();
+  return shown;
+}
+
+/** ARC recording: every reading between view.from and view.to. Zoomed in, each reading is a dot and the pull cues are shaded. */
+export function drawArcTrace(canvas, s, view, pick) {
+  const { g, w, hgt } = setupCanvas(canvas, 240);
+  const { from, to } = view;
+  const span = to - from;
+  const left = drawArcTrace.left;
+  const top = 10;
+  const bottom = hgt - 22;
+  const maxV = Math.max(conv(1), conv(Math.max(s.target * 1.3, s.total.peak || 0)) * 1.06); // one scale for the whole session, so stretches compare
+  const x = (t) => left + ((w - left) * (t - from)) / span;
+  const y = (kg) => bottom - ((bottom - top) * Math.max(0, conv(kg))) / maxV;
+  yAxis(g, w, top, bottom, maxV, left);
+  g.save();
+  g.beginPath();
+  g.rect(left, 0, w - left, hgt);
+  g.clip();
+  if (span <= 180) {
+    g.fillStyle = 'rgba(255,255,255,0.05)';
+    for (const c of s.cues) if (c.end > from && c.start < to) g.fillRect(x(c.start), top, x(c.end) - x(c.start), bottom - top);
+  }
+  const shown = arcLayers(g, s, { x, y, top, bottom, from, to, line: span > 600 ? 0 : 1.4 });
+  g.setLineDash([6, 4]);
+  g.strokeStyle = css('--chalk');
+  g.lineWidth = 1.2;
+  g.beginPath();
+  g.moveTo(left, y(s.target));
+  g.lineTo(w, y(s.target));
+  g.stroke();
+  g.setLineDash([]);
+  if (span <= 30) {
+    g.fillStyle = css('--chalk');
+    for (const [t, f] of shown) {
+      g.beginPath();
+      g.arc(x(t), y(f), 2.5, 0, 7);
+      g.fill();
+    }
+  }
+  if (pick?.pull) {
+    g.strokeStyle = css('--chalk');
+    g.lineWidth = 2;
+    g.strokeRect(x(pick.pull.start), y(pick.pull.peak) - 4, Math.max(3, x(pick.pull.end) - x(pick.pull.start)), bottom - y(pick.pull.peak) + 4);
+  }
+  if (pick?.t != null) {
+    g.fillStyle = css('--bg');
+    g.strokeStyle = css('--chalk');
+    g.lineWidth = 2;
+    g.beginPath();
+    g.arc(x(pick.t), y(pick.kg), 5, 0, 7);
+    g.fill();
+    g.stroke();
+  }
+  g.restore();
+  g.fillStyle = css('--muted');
+  g.textAlign = 'center';
+  g.textBaseline = 'top';
+  const step = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800].find((n) => ((w - left) * n) / span >= 52) ?? 3600;
+  for (let t = Math.ceil(from / step) * step; t <= to; t += step) {
+    if (t < 0) continue;
+    if (x(t) > left + 12 && x(t) < w - 14) g.fillText(`${Math.floor(t / 60)}:${String(Math.round(t % 60)).padStart(2, '0')}`, x(t), bottom + 6);
+  }
+}
+drawArcTrace.left = 34;
+
+/** The whole ARC recording in a thin strip, with the stretch on the main chart marked. */
+export function drawArcStrip(canvas, s, view) {
+  const { g, w, hgt } = setupCanvas(canvas, 44);
+  const left = drawArcTrace.left;
+  const maxKg = Math.max(s.target * 1.3, s.total.peak || 0);
+  const x = (t) => left + ((w - left) * (t - s.start)) / (s.end - s.start);
+  arcLayers(g, s, { x, y: (kg) => hgt - 3 - ((hgt - 6) * Math.max(0, kg)) / maxKg, top: 0, bottom: hgt, from: s.start, to: s.end, line: 0 });
+  g.fillStyle = 'rgba(18,19,21,0.65)';
+  g.fillRect(left, 0, x(view.from) - left, hgt);
+  g.fillRect(x(view.to), 0, w - x(view.to), hgt);
+  g.strokeStyle = css('--chalk');
+  g.lineWidth = 2;
+  g.strokeRect(x(view.from) + 1, 1, Math.max(4, x(view.to) - x(view.from) - 2), hgt - 2);
 }
 
 /** Rehab set trace: pull windows shaded, target band, target line, raw force. */

@@ -2,6 +2,13 @@
 
 `APP_VERSION` (core.js) and `package.json` follow the release. `VERSION` in `site/sw.js` gets a `-n` suffix that is bumped on every deploy.
 
+## 1.24.0 (sw `force-1.24.0-1`)
+
+- **ARC keeps every reading**: from Start to the end, on real time, including while paused, with each pause, tare, skipped rest and lost signal logged beside them.
+- **Detailed session analysis**, on the result page and in History. "Every reading" charts the whole recording: zoom to 5 min, 1 min or 15 s, drag, pinch, or tap a pull to read it. The load, time pulling, average, peak and readings for whatever stretch is showing are added up underneath. Pulls are found from the force itself, not the planned 7 s. Below that: time at each effort, left against right, first third against last, every pause and dropout, and tables of every pull and every minute.
+- **Readings CSV** exports every reading. The old CSV is now "Pulls CSV".
+- Older sessions get the same analysis from what they saved, without their pauses.
+
 ## 1.23.0 (sw `force-1.23.0-1`)
 
 - **ARC training block**: on the ARC page, choose "Training block" instead of "Single session" for 3 or 4 weeks where the target goes up a little each week. The step starts at about 5 % (0.2 kg on 5 kg) and you can change it. The weeks and their targets show under the weight; tap them to change or end the block. A week needs one session with at least half the pulls counted. Miss a week and the target waits. Single sessions are unchanged and don't touch the block.

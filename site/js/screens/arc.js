@@ -1,13 +1,14 @@
 // ARC endurance: long, easy repeaters (7 s on, 3 s off by default) at a light target, for as long as you choose.
 // Missed pulls never fail the session; only a long run of them ends it. It can be paused, so the timeline is
 // session time (`el`), which stops while paused, not wall time.
-import { ARC_BLOCK, ARC_HANDS, ARC_LIMITS, ARC_STEP, analyzeArc, arcBlockAt, arcBlockCounts, arcBlockStep, arcBlockTargets, localISO, daysBetween, arcCounts, arcCues, arcOptions, arcPhaseAt, arcPlan, arcSilent, recordsToCSV } from '../core.js';
+import { ARC_BLOCK, ARC_HANDS, ARC_LIMITS, ARC_STEP, analyzeArc, arcBlockAt, arcBlockCounts, arcBlockStep, arcBlockTargets, localISO, daysBetween, arcCounts, arcCues, arcOptions, arcPhaseAt, arcPlan, arcReadingsCSV, arcSilent, recordsToCSV } from '../core.js';
 import { source, now } from '../source.js';
 import { settings, db, newId } from '../store.js';
 import { h, icon, Gauge, niceMax, force, forceU, unit, clock, dateTime, segmented, stepper, toast, sheet, confirmSheet, drawArcChart, shareFile, nav } from '../ui.js';
 import { unlockAudio, beep, cuePlayer } from '../audio.js';
 import { connectScale, keepAwake } from '../app.js';
 import { exportPayload, stamp } from './history.js';
+import { arcAnalysis } from './arc-analysis.js';
 import { birdPicker, birdChoice, birdName, flightView, PLAIN } from './arc-flight.js';
 
 const HAND = { B: 'Both hands', L: 'Left hand', R: 'Right hand' };
@@ -213,11 +214,14 @@ function start(opts, active = null) {
     marks: [], // per pull so far: did it count? null when the signal was lost
     counted: 0, misses: 0, lastPhase: null, block: -1, savedAt: now(),
     cues: cuePlayer(arcCues(plan)),
-    rec: { id: newId('arc'), type: 'arc', createdAt: Date.now(), status: 'running', options: o, elapsed: 0, samples: [], bird: birdChoice(), source: source.mode, tare: source.tare, ...(active ? { block: { id: active.block.id, week: active.at.week, weeks: active.block.weeks } } : {}) },
+    rec: { id: newId('arc'), type: 'arc', createdAt: Date.now(), status: 'running', options: o, elapsed: 0, samples: [], readings: [], events: [], recorded: 0, bird: birdChoice(), source: source.mode, tare: source.tare, ...(active ? { block: { id: active.block.id, week: active.at.week, weeks: active.block.weeks } } : {}) },
   };
+  run.w0 = run.t0; // real time of the first pull cue: the full recording counts from here and never stops
+  run.seen = { held: false, t0: run.t0 };
   run.cues.seek(-o.countdown);
   source.simQuiet(false);
   source.addEventListener('sample', onSample);
+  source.addEventListener('tare', onTare);
   document.addEventListener('visibilitychange', onVisibility);
   window.addEventListener('pagehide', persist);
   run.timer = setInterval(tick, 50);
@@ -227,16 +231,34 @@ function start(opts, active = null) {
   rerender();
 }
 
+const ms = (t) => Math.round(t * 1000) / 1000;
+const kg2 = (f) => Math.round(f * 100) / 100;
+/** Log a pause, a resume or a skipped rest by watching the session clock, so it can't miss one whatever caused it. */
+function track() {
+  const held = run.held != null;
+  const t = ms(now() - run.w0);
+  if (held && !run.seen.held) run.rec.events.push({ t, kind: 'pause', el: ms(run.held), why: run.quiet ? 'signal' : run.why ? 'away' : 'user' });
+  else if (!held && run.seen.held) run.rec.events.push({ t, kind: 'resume', el: ms(elapsed()) });
+  else if (!held && Math.abs(run.t0 - run.seen.t0) > 0.01) run.rec.events.push({ t, kind: 'skip', el: ms(elapsed()) });
+  run.seen = { held, t0: run.t0 };
+  run.rec.recorded = t;
+}
+const onTare = (e) => run.rec.events.push({ t: ms(now() - run.w0), kind: 'tare', tare: ms(e.detail) });
+
 function onSample(e) {
-  if (!arcRunning() || run.held != null) return;
+  if (!arcRunning()) return;
+  // Every reading, on real time, paused or not. `samples` below is the session's own clock, for counting.
+  run.rec.readings.push([ms(e.detail.t - run.w0), kg2(e.detail.f)]);
+  if (run.held != null) return;
   const el = e.detail.t - run.t0;
   if (el < -run.o.countdown - 0.5 || el > run.plan.total + 1) return;
-  run.rec.samples.push([Math.round(el * 1000) / 1000, Math.round(e.detail.f * 100) / 100]);
+  run.rec.samples.push([ms(el), kg2(e.detail.f)]);
 }
 
 function persist() {
   if (!arcRunning()) return;
   run.savedAt = now();
+  track();
   run.rec.elapsed = Math.max(0, Math.min(run.plan.total, elapsed()));
   db.put(run.rec).catch(() => {});
 }
@@ -319,6 +341,7 @@ function tare() {
 
 function tick() {
   if (!arcRunning()) return;
+  track();
   const { o, plan } = run;
   if (run.quiet) waitForSignal();
   if (run.resumeAt != null) {
@@ -365,12 +388,14 @@ function tick() {
 
 function finish(why) {
   if (!arcRunning()) return;
+  track();
   const { rec, plan } = run;
   rec.elapsed = Math.max(0, Math.min(plan.total, elapsed()));
   rec.status = why === 'complete' ? 'complete' : 'ended';
   rec.endedBy = why; // complete | missed | user
   clearInterval(run.timer);
   source.removeEventListener('sample', onSample);
+  source.removeEventListener('tare', onTare);
   document.removeEventListener('visibilitychange', onVisibility);
   window.removeEventListener('pagehide', persist);
   source.simStopCF();
@@ -542,20 +567,20 @@ function details(rec) {
   const canvas = h('canvas', { class: 'chart', role: 'img', 'aria-label': 'Mean force of each pull, with the target as a dashed line' });
   const two = a.pulls.some((p) => p.hand === 'R');
   const byHand = (x) => { const p = a.pulls.filter((q) => q.hand === x); return `${p.filter((q) => q.counted).length}/${p.length}`; };
+  const deep = arcAnalysis(rec);
   const body = h('div', {},
     h('div', { class: 'cf-hero' },
-      h('div', { class: 'cf-hero-label' }, 'Pulls'),
+      h('div', { class: 'cf-hero-label' }, 'Pulls that counted'),
       h('div', { class: 'cf-hero-num' }, a.counted, h('span', {}, `of ${a.planned}`)),
       h('p', { class: 'muted small' }, `${o.work} s on, ${o.rest} s off at ${forceU(a.target)}. A pull counts from ${forceU((a.target * (rec.options?.countPct ?? 60)) / 100)}.`)),
-    h('div', { class: 'stats' },
-      stat('Average pull', forceU(a.meanForce), `target ${forceU(a.target)}`),
-      stat('Time pulling', clock(a.time), `in ${clock(rec.elapsed || 0)}`),
-      two ? stat('Left', byHand('L'), 'pulls') : null,
-      two ? stat('Right', byHand('R'), 'pulls') : null),
-    h('h2', { class: 'chart-title' }, 'Each pull'),
+    deep.top,
+    two ? h('div', { class: 'stats' }, stat('Left', byHand('L'), 'pulls that counted'), stat('Right', byHand('R'), 'pulls that counted')) : null,
+    deep.explorer,
+    h('h2', { class: 'chart-title' }, 'Average of each planned pull'),
     h('p', { class: 'chart-legend' }, h('i', { class: 'lg amber' }), two ? 'left' : 'average force', two ? [h('i', { class: 'lg glacier' }), 'right'] : null, h('span', {}, 'Faded pulls did not count.')),
-    canvas);
-  const ro = new ResizeObserver(() => drawArcChart(canvas, a));
+    canvas,
+    deep.rest);
+  const ro = new ResizeObserver(() => { drawArcChart(canvas, a); deep.draw(); });
   ro.observe(body);
   return { a, body, stop: () => ro.disconnect() };
 }
@@ -590,7 +615,8 @@ export function mountArcSession(view, id) {
       d.body,
       h('div', { class: 'export-bar' },
         h('button', { class: 'btn ghost', onclick: () => shareFile(`force-arc-${stamp()}.json`, exportPayload([r]), 'application/json') }, icon('share', 18), 'JSON'),
-        h('button', { class: 'btn ghost', onclick: () => shareFile(`force-arc-${stamp()}.csv`, recordsToCSV([r]), 'text/csv') }, icon('share', 18), 'CSV'),
+        h('button', { class: 'btn ghost', onclick: () => shareFile(`force-arc-${stamp()}.csv`, recordsToCSV([r]), 'text/csv') }, icon('share', 18), 'Pulls CSV'),
+        h('button', { class: 'btn ghost', onclick: () => shareFile(`force-arc-readings-${stamp()}.csv`, arcReadingsCSV(r), 'text/csv') }, icon('share', 18), 'Readings CSV'),
         h('button', { class: 'btn danger-ghost', onclick: async () => {
           if (!(await confirmSheet('Delete this session?', 'It is removed from this phone.'))) return;
           await db.delete(r.id);

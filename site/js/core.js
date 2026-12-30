@@ -1,7 +1,7 @@
 // Force — pure analysis functions. No DOM, no browser APIs: everything here runs in Node tests too.
 // Times are in seconds, forces in kg. Sample arrays are [[t, f], ...] sorted by t.
 
-export const APP_VERSION = '1.23.0';
+export const APP_VERSION = '1.24.0';
 export const KG_TO_N = 9.80665;
 
 // ---------------------------------------------------------------------------------------------
@@ -1400,6 +1400,239 @@ export function analyzeArc(samples, opts = {}, el = Infinity) {
     meanForce: time > 0 ? done.reduce((s, p) => s + p.mean * p.duration, 0) / time : null,
     complete: pulls.length >= plan.pulls,
   };
+}
+
+// ---- the full recording: every reading on real time, pauses and lost signal included ---------------
+export const ARC_ANALYSIS = Object.freeze({
+  gap: 1, // s without a reading that counts as lost signal (the same second the app calls "stale")
+  onPct: 20, // you are pulling from this % of the target…
+  onMin: 0.5, // …but at least this many kg (or half of a very light target)
+  minPull: 0.5, // s: shorter than this is a knock, not a pull
+  bridge: 3, // s: a dropout shorter than this (and than the rest) with a loaded reading either side is one pull
+  zones: Object.freeze([60, 90, 110, 130]), // % of the target
+});
+
+// Time a straight segment from g0 to g1 lasting dt spends above zero.
+const positiveTime = (g0, g1, dt) => (g0 >= 0 && g1 >= 0 ? dt : g0 < 0 && g1 < 0 ? 0 : (Math.max(g0, g1) / Math.abs(g1 - g0)) * dt);
+const firstAfter = (readings, t) => {
+  let lo = 0;
+  let hi = readings.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (readings[mid][0] <= t) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+};
+
+/** Session time at real time `t`, from the recorded pauses, or null while paused. Both start at the first pull cue. */
+export function arcSessionTime(t, events = []) {
+  let el = t;
+  for (const e of events) {
+    if (e.t > t) break;
+    if (e.kind === 'pause') el = null;
+    else if (e.kind === 'resume' || e.kind === 'skip') el = e.el + t - e.t;
+  }
+  return el;
+}
+
+/** Stretches of [start, end] with no reading for more than `gap` seconds. */
+export function signalGaps(readings, start, end, gap = ARC_ANALYSIS.gap) {
+  const out = [];
+  let prev = start;
+  for (const t of [...readings.map((r) => r[0]), end]) {
+    if (t - prev > gap) out.push({ start: prev, end: t, seconds: t - prev });
+    prev = Math.max(prev, t);
+  }
+  return out;
+}
+
+/**
+ * What was pulled between two moments, from every reading in between: `load` (∫F dt, kg·s), `time` spent pulling (above `on` kg),
+ * `mean` force while pulling, `peak`, `lost` seconds and the number of `readings`. Nothing is made up for lost signal: it adds no load and no time.
+ */
+export function forceBetween(readings, lo, hi, { on = 0, gap = ARC_ANALYSIS.gap } = {}) {
+  let load = 0;
+  let time = 0;
+  let onLoad = 0;
+  let lost = 0;
+  let peak = null;
+  let peakAt = null;
+  let n = 0;
+  for (let i = Math.max(0, firstAfter(readings, lo) - 1); i < readings.length; i++) {
+    const [ta, fa] = readings[i];
+    if (ta > hi) break;
+    if (ta >= lo) {
+      n++;
+      if (peak == null || fa > peak) [peak, peakAt] = [fa, ta];
+    }
+    const next = readings[i + 1];
+    if (!next || next[0] <= lo || next[0] <= ta) continue;
+    const [tb, fb] = next;
+    const t0 = Math.max(ta, lo);
+    const t1 = Math.min(tb, hi);
+    if (tb - ta > gap) {
+      lost += t1 - t0;
+      continue;
+    }
+    const f0 = fa + ((fb - fa) * (t0 - ta)) / (tb - ta);
+    const f1 = fa + ((fb - fa) * (t1 - ta)) / (tb - ta);
+    const above = positiveTime(f0 - on, f1 - on, t1 - t0);
+    load += positiveArea(f0, f1, t1 - t0);
+    time += above;
+    onLoad += positiveArea(f0 - on, f1 - on, t1 - t0) + on * above;
+  }
+  const first = readings[0]?.[0] ?? hi;
+  const last = readings.at(-1)?.[0] ?? hi;
+  if (Math.min(first, hi) - lo > gap) lost += Math.min(first, hi) - lo;
+  if (readings.length && hi - Math.max(last, lo) > gap) lost += hi - Math.max(last, lo);
+  return { seconds: hi - lo, load, time, mean: time > 0 ? onLoad / time : null, peak, peakAt, lost, readings: n };
+}
+
+/** Every actual pull in the readings, whenever it happened: from the force rising through `on` kg to it falling back. */
+export function findPulls(readings, { on, gap = ARC_ANALYSIS.gap, bridge = ARC_ANALYSIS.bridge, minPull = ARC_ANALYSIS.minPull }) {
+  const out = [];
+  let p = null;
+  const close = (end, cut) => {
+    if (cut) p.cut = true;
+    p.end = end;
+    out.push(p);
+    p = null;
+  };
+  readings.forEach(([t, f], i) => {
+    const [t0, f0] = readings[i - 1] ?? [t, 0];
+    const quiet = t - t0 > gap;
+    if (p && quiet && !(f >= on && t - t0 < bridge)) close(t0, true); // we can't know when it ended
+    const cross = f === f0 ? t : t0 + ((t - t0) * (on - f0)) / (f - f0);
+    if (!p && f >= on) p = { start: quiet || i === 0 ? t : cross, cut: quiet };
+    else if (p && f < on) close(cross, false);
+  });
+  if (p) close(readings.at(-1)[0], true);
+  return out.filter((x) => x.end - x.start >= minPull).map((x) => {
+    const s = forceBetween(readings, x.start, x.end, { gap });
+    const seen = x.end - x.start - s.lost;
+    const mid = readings.slice(firstAfter(readings, x.start + 1), firstAfter(readings, x.end - 0.5)).map((r) => r[1]); // without the load-in and the letting go
+    return { ...x, seconds: x.end - x.start, load: s.load, mean: seen > 0 ? s.load / seen : null, peak: s.peak, peakAt: s.peakAt, lost: s.lost, readings: s.readings, wobble: mid.length >= 5 && mean(mid) > 0 ? (sd(mid) / mean(mid)) * 100 : null };
+  });
+}
+
+/**
+ * The detailed analysis of an ARC record. It works on real time from every reading, not on the planned 7 s windows.
+ * Records from before 1.24.0 have no `readings`: they fall back to `samples` (session time, pauses cut out) with `full: false`.
+ */
+export function analyzeArcRecording(rec) {
+  const o = arcOptions(rec.options);
+  const plan = arcPlan(o);
+  const { reps, work, rest } = plan.protocol;
+  const full = Array.isArray(rec.readings);
+  const readings = [...(full ? rec.readings : rec.samples || [])].sort((a, b) => a[0] - b[0]);
+  const events = full ? rec.events || [] : [];
+  const start = Math.min(full ? -o.countdown : 0, readings[0]?.[0] ?? 0);
+  const end = Math.max((full ? rec.recorded : rec.elapsed) ?? 0, readings.at(-1)?.[0] ?? 0);
+  const on = Math.max(Math.min(ARC_ANALYSIS.onMin, o.target / 2), (o.target * ARC_ANALYSIS.onPct) / 100);
+  const gaps = signalGaps(readings, start, end);
+
+  // Stretches where the session clock ran, and the pull cues that fell in them, on real time.
+  const runs = [];
+  let open = { start, shift: 0 };
+  for (const e of events) {
+    if (open && ['pause', 'skip'].includes(e.kind)) {
+      runs.push({ ...open, end: e.t });
+      open = null;
+    }
+    if (['resume', 'skip'].includes(e.kind)) open = { start: e.t, shift: e.t - e.el };
+  }
+  if (open) runs.push({ ...open, end });
+  const cueStart = (i) => plan.blocks[Math.floor(i / reps)].start + (i % reps) * (work + rest);
+  const cueHand = (i) => arcHand(plan.blocks[Math.floor(i / reps)], i % reps);
+  const cues = [];
+  for (const r of runs) {
+    for (let i = 0; i < plan.pulls; i++) {
+      const a = Math.max(r.start, cueStart(i) + r.shift);
+      const b = Math.min(r.end, cueStart(i) + work + r.shift);
+      if (b > a) cues.push({ start: a, end: b, pull: i, hand: cueHand(i) });
+    }
+  }
+
+  let prev = null;
+  const pulls = findPulls(readings, { on, bridge: Math.min(ARC_ANALYSIS.bridge, rest) }).map((p, index) => {
+    const el = arcSessionTime((p.start + p.end) / 2, events);
+    let cue = null; // the planned pull it belongs to: the one whose middle is nearest, if it is near enough
+    if (el != null) {
+      const near = arcPhaseAt(el, plan).pull;
+      for (const i of [near - 1, near, near + 1]) {
+        const off = i >= 0 && i < plan.pulls ? Math.abs(cueStart(i) + work / 2 - el) : Infinity;
+        if (off <= (work + rest) / 2 && (cue == null || off < cue.off)) cue = { i, off };
+      }
+    }
+    const out = { ...p, index, cue: cue?.i ?? null, hand: cue ? cueHand(cue.i) : o.hands === 'B' ? 'B' : null, paused: el == null, restBefore: prev ? p.start - prev.end : null };
+    prev = p;
+    return out;
+  });
+
+  const total = forceBetween(readings, start, end, { on });
+  const pauses = [];
+  for (const e of events) {
+    if (e.kind === 'pause') pauses.push({ kind: 'pause', start: e.t, end, why: e.why });
+    else if (e.kind === 'resume' && pauses.length) pauses.at(-1).end = e.t;
+  }
+  // One line for a dropout and the pause it caused; anything else keeps its own.
+  const during = (g) => pauses.find((p) => p.why !== 'user' && g.start < p.end && g.end > p.start);
+  const moments = [
+    ...pauses.map((p) => {
+      const g = gaps.filter((x) => during(x) === p);
+      return { ...p, start: Math.min(p.start, ...g.map((x) => x.start)), lost: g.reduce((s, x) => s + x.seconds, 0) };
+    }),
+    ...gaps.filter((g) => !during(g)).map((g) => ({ kind: 'lost', start: g.start, end: g.end, lost: g.seconds })),
+    ...events.filter((e) => e.kind === 'tare' || e.kind === 'skip').map((e) => ({ kind: e.kind, start: e.t, end: e.t, lost: 0 })),
+  ].map((m) => ({ ...m, seconds: m.end - m.start })).sort((a, b) => a.start - b.start);
+
+  const above = (kg) => forceBetween(readings, start, end, { on: kg }).time;
+  const levels = [on, ...ARC_ANALYSIS.zones.map((z) => (o.target * z) / 100)];
+  const times = levels.map(above);
+  const zones = levels.map((from, i) => ({ from, to: levels[i + 1] ?? null, seconds: times[i] - (times[i + 1] ?? 0) }));
+
+  const sum = (list, k) => list.reduce((s, p) => s + p[k], 0);
+  const avg = (list) => { const s = sum(list, 'seconds') - sum(list, 'lost'); return s > 0 ? sum(list, 'load') / s : null; };
+  const hands = ['L', 'R', 'B'].map((hand) => {
+    const list = pulls.filter((p) => p.hand === hand);
+    const third = Math.floor(list.length / 3);
+    const wobbles = list.map((p) => p.wobble).filter((x) => x != null);
+    return {
+      hand, pulls: list.length, time: sum(list, 'seconds') - sum(list, 'lost'), load: sum(list, 'load'), mean: avg(list),
+      peak: list.length ? Math.max(...list.map((p) => p.peak)) : null,
+      length: list.length ? median(list.map((p) => p.seconds)) : null,
+      wobble: wobbles.length ? median(wobbles) : null,
+      first: third >= 2 ? avg(list.slice(0, third)) : null, // average force in the first and last third of the pulls
+      last: third >= 2 ? avg(list.slice(-third)) : null,
+    };
+  }).filter((x) => x.pulls);
+
+  const minutes = [];
+  for (let m = 0; m * 60 < end; m++) {
+    const [a, b] = [m ? m * 60 : start, Math.min(end, m * 60 + 60)]; // the countdown goes with the first minute, so the rows add up
+    minutes.push({ start: m * 60, ...forceBetween(readings, a, b, { on }), pulls: pulls.filter((p) => p.start >= a && p.start < b).length });
+  }
+  const seen = end - start - gaps.reduce((s, g) => s + g.seconds, 0);
+  return {
+    full, readings, events, start, end, on, target: o.target, plan, cues, pulls, gaps, pauses, moments, zones, hands, minutes, total,
+    signal: { readings: readings.length, rate: seen > 0 ? readings.length / seen : null, lost: end - start - seen, gaps: gaps.length, longest: Math.max(0, ...gaps.map((g) => g.seconds)) },
+  };
+}
+
+/** Every reading of a session as CSV, one row each, with pauses, tares and lost signal as rows of their own. */
+export function arcReadingsCSV(rec) {
+  const a = analyzeArcRecording(rec);
+  const rows = a.readings.map(([t, kg]) => {
+    const el = arcSessionTime(t, a.events);
+    const ph = el == null ? null : arcPhaseAt(el, a.plan);
+    const pull = a.pulls.find((p) => t >= p.start && t <= p.end);
+    return [t, el, kg, ph ? ph.phase : 'paused', pull ? pull.hand : null, pull ? pull.index + 1 : null, null, null];
+  });
+  for (const e of a.events) rows.push([e.t, e.el ?? null, null, null, null, null, e.kind === 'pause' ? `pause (${e.why})` : e.kind, null]);
+  for (const g of a.gaps) rows.push([g.start, null, null, null, null, null, 'signal lost', g.seconds]);
+  rows.sort((x, y) => x[0] - y[0]);
+  return ['time_s,session_time_s,force_kg,phase,hand,pull,event,event_seconds', ...rows.map((r) => r.map(csvCell).join(','))].join('\n') + '\n';
 }
 
 // ---------------------------------------------------------------------------------------------

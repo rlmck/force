@@ -1,9 +1,9 @@
 // Offline app shell: network first with a short timeout, falling back to the cache.
-const VERSION = 'force-1.23.0-1';
+const VERSION = 'force-1.24.0-1';
 const SHELL = [
   './', './index.html', './styles.css', './manifest.webmanifest',
   './js/app.js', './js/core.js', './js/sim.js', './js/source.js', './js/store.js', './js/audio.js', './js/ui.js',
-  './js/screens/train.js', './js/screens/warmup.js', './js/screens/pull.js', './js/screens/cf.js', './js/screens/arc.js', './js/screens/arc-flight.js',
+  './js/screens/train.js', './js/screens/warmup.js', './js/screens/pull.js', './js/screens/cf.js', './js/screens/arc.js', './js/screens/arc-flight.js', './js/screens/arc-analysis.js',
   './js/flight/places.js', './js/flight/birds.js', './js/flight/scene.js', './js/flight/sound.js',
   './js/screens/rehab.js', './js/screens/strength.js', './js/screens/history.js', './js/screens/settings.js',
   './fonts/BarlowCondensed-SemiBold.ttf', './fonts/BarlowCondensed-Bold.ttf',
