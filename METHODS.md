@@ -81,15 +81,15 @@ Long, easy repeaters for local endurance (ARC: aerobic restoration and capillari
 | Rule | Value |
 |---|---|
 | Set | **20 min** of **7 s** pull, **3 s** rest at **5 kg** by default, after a 5 s countdown. Time 1–60 min, pull 3–30 s, rest 2–30 s, target 0.5–80 kg in 0.1 kg steps |
-| Pulls per set | Time ÷ (pull + rest), rounded. No rest after the last one |
-| Hands | Both together; left, then right (each hand does the full time, 30 s to change over); or swap each pull |
-| Sets | 1–6, with 3 min between (0:30–10:00) |
+| Pulls per set | Time ÷ (pull + rest), rounded down. A set lasts exactly the chosen time, last rest included, so the last rest is stretched when the numbers don't divide evenly |
+| Hands | Left, then right by default: the left does the full time, then the right starts straight away while the left rests, so 10 min per hand is 20 min in total. Or swap each pull (the time is shared), or both together |
+| Sets | 1–6 (per hand for left, then right). No rest between sets when the hands swap, because one rests while the other works. Both together: 3 min between (0:30–10:00) |
 | A pull counts | Force at or above **60 %** of the target (`countPct`) for at least **50 %** of the pull (`holdPct`), from time in band on real timestamps. Pulling harder than the target still counts |
 | "Ease off" | Shown above **130 %** of the target (`heavyPct`). Nothing else happens |
 | Missed pulls | Allowed. **10 in a row** (`missLimit`) end the session, and everything up to then is saved |
 | Judging | Live, 0.4 s after the pull ends, so the last readings are in. The scale sends about 6 readings a second, sometimes down to 5.5 (Ross, on the real scale). Half of a 7 s pull is then about 19 readings, so a late start or a lost reading doesn't cost the pull |
 
-The session can be paused, and it pauses itself if the app is hidden or no reading arrives for **3 s**. After a lost signal it goes back to the last reading, so silence is never judged as a missed pull, and it can't be resumed until readings return. **Tare** zeroes the scale at any point except while loaded in a pull. Session time stops while paused, so samples stay on one timeline. `analyzeArc` re-derives every result from the raw samples, running `analyzeRep` on each pull. Average pull is the mean of the pulls' mean force, weighted by time.
+The session can be paused, and it pauses itself if the app is hidden or no reading arrives for **3 s**. After a lost signal it goes back to the last reading, so silence is never judged as a missed pull, and it can't be resumed until readings return. **Tare** zeroes the scale at any point except while loaded in a pull. Session time stops while paused, so samples stay on one timeline. `analyzeArc` re-derives every result from the raw samples, running `analyzeRep` on each pull. Average pull is the mean of the pulls' mean force, weighted by time. Sessions saved by 1.21.0 keep that release's timing (no last rest, 30 s to change hands), which their saved `switchRest` marks.
 
 ## Max strength
 

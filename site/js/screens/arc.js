@@ -13,7 +13,8 @@ const HAND = { B: 'Both hands', L: 'Left hand', R: 'Right hand' };
 const LEAD_IN = 3; // s of "get ready" after a pause
 const SIGNAL_PAUSE = 3; // s without a reading before the session pauses itself
 const put = (el, ...xs) => el.append(...xs.flat().filter((x) => x != null && x !== false));
-const minutes = (s) => { const m = s / 60; return m >= 10 || Math.abs(m - Math.round(m)) < 0.05 ? `${Math.round(m)} min` : `${m.toFixed(1)} min`; };
+const minutes = (s) => { const m = Math.round(s / 6) / 10; return `${m} min`; };
+const times = (n) => (n === 2 ? 'twice' : `${n} times`);
 
 // One session at a time; survives tab re-renders, not reloads (the record is saved as it goes).
 let run = null; // { stage: 'run' | 'result', o, plan, rec, t0, held, resumeAt, … }
@@ -29,6 +30,7 @@ export function mountArc(view) {
     cleanup?.();
     view.replaceChildren();
     view.classList.toggle('arc-running', run?.stage === 'run');
+    view.classList.toggle('arc-setup', !run);
     cleanup = (run?.stage === 'run' ? runView : run?.stage === 'result' ? resultView : setupView)(view) || null;
   };
   window.addEventListener('arc-stage', go);
@@ -45,9 +47,11 @@ function setupView(view) {
   let o = settings.arcOptions();
   const L = ARC_LIMITS;
   const target = h('output', { 'aria-live': 'polite' });
-  const summary = h('p', { class: 'arc-summary' });
+  const total = h('b');
+  const split = h('span');
   const counts = h('p', { class: 'muted small' });
-  const restRow = h('div');
+  const timeLabel = h('span');
+  const setsLabel = h('span');
   const set = (k, v) => {
     settings.setArc(k, v);
     o = settings.arcOptions();
@@ -57,13 +61,18 @@ function setupView(view) {
     const plan = arcPlan(o);
     target.replaceChildren(o.target.toFixed(1), h('small', {}, ' kg'));
     counts.textContent = `A pull counts from ${((o.target * o.countPct) / 100).toFixed(1)} kg.`;
-    summary.replaceChildren(h('b', {}, `${plan.pulls} pulls`), ` in ${minutes(plan.total)}`, plan.blocks.length > 1 ? ', rests included' : '');
-    restRow.hidden = o.sets < 2;
+    const many = o.sets > 1;
+    timeLabel.textContent = o.hands === 'LR' ? 'Time per hand' : many ? 'Time per set' : 'Time';
+    setsLabel.textContent = o.hands === 'LR' ? 'Sets per hand' : 'Sets';
+    total.textContent = `${minutes(plan.total)} total`;
+    split.textContent = o.hands === 'LR' ? `Left ${o.minutes} min, then right ${o.minutes} min${many ? `, ${times(o.sets)}` : ''}. ${plan.pulls / 2} pulls each.`
+      : o.hands === 'ALT' ? `Left and right take turns. ${plan.pulls} pulls, shared.`
+        : `Both hands. ${plan.pulls} pulls${many ? `, ${clock(o.setRest)} rest between sets` : ''}.`;
+    restTile.hidden = !(o.hands === 'B' && many); // when hands swap, one rests while the other works
   };
   const nudge = (d, label) => h('button', { type: 'button', 'aria-label': `${d > 0 ? 'Add' : 'Take off'} ${Math.abs(d)} kg`, onclick: () => set('target', o.target + d) }, label);
-  const row = (label, control) => h('div', { class: 'set-row' }, h('div', { class: 'set-text' }, h('div', { class: 'set-label' }, label)), control);
-  const step = (k, format) => stepper(o[k], { ...L[k], format }, (v) => set(k, v));
-  restRow.append(row('Rest between sets', step('setRest', (v) => clock(v))));
+  const tile = (label, k, format, cls = '') => h('div', { class: `arc-tile ${cls}` }, h('span', { class: 'form-label' }, label), stepper(o[k], { ...L[k], format }, (v) => set(k, v)));
+  const restTile = tile('Rest between sets', 'setRest', (v) => clock(v), 'full');
 
   const startBtn = h('button', { class: 'btn primary wide start-btn', onclick: () => start(o) }, 'Start');
   const connectBtn = h('button', { class: 'btn primary wide', onclick: () => connectScale() }, 'Connect scale');
@@ -76,26 +85,26 @@ function setupView(view) {
       h('span', { class: 'form-label' }, 'Target weight'),
       h('div', { class: 'arc-nudge' }, nudge(-1, '−1'), nudge(-0.1, '−0.1'), target, nudge(0.1, '+0.1'), nudge(1, '+1')),
       counts),
-    row('Time per set', step('minutes', (v) => `${v} min`)),
-    row('Pull', step('work', (v) => `${v} s`)),
-    row('Rest', step('rest', (v) => `${v} s`)),
-    row('Sets', step('sets', (v) => v)),
-    restRow,
-    h('div', { class: 'form-row arc-hands' }, h('span', { class: 'form-label' }, 'Hands'),
+    h('div', { class: 'arc-hands' },
       segmented(Object.entries(ARC_HANDS).map(([value, label]) => ({ value, label })), o.hands, (v) => set('hands', v))),
-    summary,
-    status,
-    h('div', { class: 'sticky-cta' }, connectBtn, startBtn));
+    h('div', { class: 'arc-tiles' },
+      tile(timeLabel, 'minutes', (v) => `${v} min`),
+      tile(setsLabel, 'sets', (v) => v),
+      tile('Pull', 'work', (v) => `${v} s`),
+      tile('Rest', 'rest', (v) => `${v} s`),
+      restTile),
+    h('p', { class: 'arc-summary' }, total, split),
+    h('div', { class: 'arc-go' }, connectBtn, startBtn, status));
   refresh();
   const tick = () => {
     const connected = source.mode !== 'none';
     const sig = source.signal();
     connectBtn.hidden = connected;
     startBtn.hidden = !connected;
-    status.textContent = !connected ? 'Hang the scale, press its button to wake it, then connect.'
-      : sig.state === 'waiting' ? 'Waiting for the first reading. Press the button on the scale.'
+    status.textContent = !connected ? 'Press the button on the scale, then connect.'
+      : sig.state === 'waiting' ? 'Waiting for a reading. Press the scale\'s button.'
         : sig.state === 'lost' ? 'No readings. The scale may be asleep: press its button.'
-          : 'Hands off when you press Start: it zeroes, then counts down from 5. The screen turns to landscape.';
+          : 'Hands off when you press Start: it zeroes first.';
   };
   tick();
   const timer = setInterval(tick, 250);
@@ -340,9 +349,12 @@ function runView(view) {
     const pulling = !paused && ph.phase === 'pull';
     view.dataset.phase = paused ? 'paused' : ph.phase;
     fill.style.transform = `scaleX(${(paused ? 0 : pulling ? ph.progress : ph.phase === 'rest' || ph.phase === 'break' ? 1 - ph.progress : 0).toFixed(4)})`;
-    word.textContent = lead ? 'Ready' : paused ? 'Paused' : { countdown: 'Ready', pull: 'Pull', rest: 'Rest', break: 'Rest', done: 'Done' }[ph.phase];
+    word.textContent = lead ? 'Ready' : paused ? 'Paused' : { countdown: 'Ready', pull: 'Pull', rest: 'Rest', swap: 'Swap', break: 'Rest', done: 'Done' }[ph.phase === 'rest' && ph.swap ? 'swap' : ph.phase];
     secs.textContent = lead ? Math.max(1, Math.ceil(run.resumeAt - now())) : paused || ph.phase === 'done' ? '' : ph.phase === 'break' ? clock(ph.remaining) : Math.max(1, Math.ceil(ph.remaining));
-    const swap = ph.phase === 'break' && ph.hand !== 'B' ? `Next: ${HAND[ph.hand].toLowerCase()}.` : '';
+    const next = plan.blocks[ph.block + 1];
+    const swap = (ph.phase === 'break' && ph.hand !== 'B') || ph.swap ? `Next: ${HAND[ph.hand].toLowerCase()}.`
+      : ph.phase === 'pull' && ph.rep === plan.protocol.reps - 1 ? (next && next.hand !== plan.blocks[ph.block].hand ? 'Last pull on this hand.' : !next ? 'Last pull.' : '')
+        : ph.last ? 'That was the last pull.' : '';
     const live = scaleLive();
     cue.textContent = paused && !lead ? (!live ? (source.mode === 'none' ? 'The scale is not connected.' : source.signal().off ? 'The scale is off. Turn it on to carry on.' : 'No signal. Press the button on the scale to wake it.') : run.quiet ? 'The scale is back.' : run.why || '')
       : ph.phase === 'countdown' ? 'Hands off the scale.'

@@ -1,7 +1,7 @@
 // Force — pure analysis functions. No DOM, no browser APIs: everything here runs in Node tests too.
 // Times are in seconds, forces in kg. Sample arrays are [[t, f], ...] sorted by t.
 
-export const APP_VERSION = '1.21.0';
+export const APP_VERSION = '1.21.1';
 export const KG_TO_N = 9.80665;
 
 // ---------------------------------------------------------------------------------------------
@@ -1137,16 +1137,15 @@ export function analyzeWarmup(samples, { pullsDone, ...opts } = {}) {
 // ARC: long, easy repeaters for local endurance (screens/arc.js). See METHODS.md → ARC.
 // Every number is the user's choice or Inferred. Missing a pull is fine: only a long run of misses ends the session.
 // ---------------------------------------------------------------------------------------------
-export const ARC_HANDS = Object.freeze({ B: 'Both together', LR: 'Left, then right', ALT: 'Swap each pull' });
+export const ARC_HANDS = Object.freeze({ LR: 'Left, then right', ALT: 'Swap each pull', B: 'Both together' });
 export const ARC_DEFAULTS = Object.freeze({
   target: 5, // kg
-  minutes: 20, // per set (per hand when hands = 'LR')
+  minutes: 20, // per set, last rest included (per hand when hands = 'LR')
   work: 7, // s pull
   rest: 3, // s between pulls
-  sets: 1,
-  setRest: 180, // s between sets
-  hands: 'B', // key of ARC_HANDS
-  switchRest: 30, // s to change hands between the left and right halves of a set
+  sets: 1, // per hand when hands = 'LR'
+  setRest: 180, // s between sets, both hands together only: otherwise one hand rests while the other works
+  hands: 'LR', // key of ARC_HANDS
   countdown: 5,
   countPct: 60, // force counts from this % of the target (3 kg on a 5 kg target)
   holdPct: 50, // a pull counts when force was there for at least this % of it
@@ -1170,25 +1169,30 @@ export function arcOptions(over = {}) {
     if (over?.[k] != null && Number.isFinite(v)) o[k] = Math.min(r.max, Math.max(r.min, k === 'target' ? round1(v) : Math.round(v)));
   }
   if (Object.hasOwn(ARC_HANDS, over?.hands ?? '')) o.hands = over.hands;
+  if (over?.switchRest > 0) o.switchRest = Number(over.switchRest); // a record from 1.21.0: arcPlan keeps its old timing
   return o;
 }
 
 /**
- * The whole session on one timeline (t = 0 at the first pull cue). A block is one unbroken run of pulls.
- * → { blocks: [{ index, set, hand ('B' | 'L' | 'R' | 'ALT'), start, end }], protocol, pulls, total }
+ * The whole session on one timeline (t = 0 at the first pull cue). A block is one set on one hand (or both), and lasts
+ * exactly the chosen time: its last rest is stretched to fill it. Hands follow each other straight away.
+ * → { blocks: [{ index, set, hand ('B' | 'L' | 'R' | 'ALT'), start, end, flip }], protocol, pulls, total }
  */
 export function arcPlan(opts = {}) {
   const o = arcOptions(opts);
-  const reps = Math.max(1, Math.round((o.minutes * 60) / (o.work + o.rest)));
+  const old = o.switchRest != null; // 1.21.0: no last rest, and 30 s to change hands
+  const reps = Math.max(1, Math[old ? 'round' : 'floor']((o.minutes * 60) / (o.work + o.rest)));
   const protocol = { reps, work: o.work, rest: o.rest };
-  const length = totalDuration(protocol) - o.rest;
+  const length = old ? totalDuration(protocol) - o.rest : o.minutes * 60;
   const hands = o.hands === 'LR' ? ['L', 'R'] : [o.hands];
   const blocks = [];
   let t = 0;
   for (let set = 0; set < o.sets; set++) {
     hands.forEach((hand, k) => {
-      if (blocks.length) t += k ? o.switchRest : o.setRest;
-      blocks.push({ index: blocks.length, set, hand, start: t, end: t + length });
+      if (blocks.length && old) t += k ? o.switchRest : o.setRest;
+      else if (blocks.length && hand === 'B') t += o.setRest;
+      const index = blocks.length;
+      blocks.push({ index, set, hand, start: t, end: t + length, flip: old ? 0 : (index * reps) % 2 }); // flip: keep swapping hands across sets
       t += length;
     });
   }
@@ -1196,17 +1200,28 @@ export function arcPlan(opts = {}) {
 }
 
 /** Hand for pull `rep` of a block. */
-export const arcHand = (block, rep) => (block.hand === 'ALT' ? (rep % 2 ? 'R' : 'L') : block.hand);
+export const arcHand = (block, rep) => (block.hand === 'ALT' ? ((rep + block.flip) % 2 ? 'R' : 'L') : block.hand);
 
-/** Phase at `el`: countdown | pull | rest | break | done. `pull` counts pulls over the whole session; `hand` is the current or next one. */
+/** Phase at `el`: countdown | pull | rest | break | done. `swap`: the hand changes after this rest. `pull` counts pulls over the whole session; `hand` is the current or next one. */
 export function arcPhaseAt(el, plan) {
   const { blocks, protocol } = plan;
   if (el < 0) return { phase: 'countdown', block: 0, rep: 0, pull: 0, hand: arcHand(blocks[0], 0), remaining: -el, progress: 0 };
   if (el >= plan.total) return { phase: 'done', block: blocks.length - 1, rep: protocol.reps - 1, pull: plan.pulls - 1, hand: null, remaining: 0, progress: 1 };
+  const { reps, work, rest } = protocol;
+  const lastPull = (x) => x.start + reps * (work + rest) - rest; // when the block's last pull ends
+  const waiting = blocks.find((x, i) => i && el < x.start && el >= lastPull(blocks[i - 1]));
+  if (waiting && waiting.start > blocks[waiting.index - 1].end) {
+    // A long rest starts as soon as the last pull ends.
+    const from = lastPull(blocks[waiting.index - 1]);
+    return { phase: 'break', block: waiting.index, rep: 0, pull: waiting.index * reps, hand: arcHand(waiting, 0), remaining: waiting.start - el, progress: (el - from) / (waiting.start - from) };
+  }
   const b = blocks.find((x) => el < x.end);
-  if (el < b.start) {
-    const from = blocks[b.index - 1].end;
-    return { phase: 'break', block: b.index, rep: 0, pull: b.index * protocol.reps, hand: arcHand(b, 0), remaining: b.start - el, progress: (el - from) / (b.start - from) };
+  if (el >= lastPull(b)) {
+    // The block's last rest, stretched to fill the chosen time. The next hand is up after it.
+    const from = lastPull(b);
+    const next = blocks[b.index + 1];
+    const hand = next ? arcHand(next, 0) : arcHand(b, reps - 1);
+    return { phase: 'rest', block: b.index, rep: reps - 1, pull: b.index * reps + reps - 1, hand, swap: !!next && next.hand !== b.hand, last: !next, remaining: b.end - el, progress: (el - from) / (b.end - from) };
   }
   const p = phaseAt(el - b.start, protocol);
   return { phase: p.phase, block: b.index, rep: p.rep, pull: b.index * protocol.reps + p.rep, hand: arcHand(b, p.rep + (p.phase === 'rest' ? 1 : 0)), remaining: p.remaining, progress: p.progress };
@@ -1216,7 +1231,8 @@ export function arcPhaseAt(el, plan) {
 export function arcCues(plan) {
   const out = [];
   for (const b of plan.blocks) {
-    for (let s = 3; s >= 1; s--) out.push({ t: b.start - s, kind: 'pip' });
+    const free = b.index && b.start === plan.blocks[b.index - 1].end ? b.start - out.at(-1).t : Infinity; // rest before this set
+    for (let s = 3; s >= 1; s--) if (s < free) out.push({ t: b.start - s, kind: 'pip' });
     for (let i = 0; i < plan.protocol.reps; i++) {
       const w = repWindow(i, plan.protocol);
       out.push({ t: b.start + w.start, kind: 'rise' }, { t: b.start + w.end, kind: 'fall' });

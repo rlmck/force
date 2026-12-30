@@ -2,6 +2,13 @@
 
 `APP_VERSION` (core.js) and `package.json` follow the release. `VERSION` in `site/sw.js` gets a `-n` suffix that is bumped on every deploy.
 
+## 1.21.1 (sw `force-1.21.1-1`)
+
+- **ARC setup fits on one screen**, with no scrolling.
+- **Left, then right** is now the default: one hand for the full time, then straight onto the other while the first rests, with no rest to set. The page spells out the split and the total ("20 min total. Left 10 min, then right 10 min"). Rest between sets only shows for both hands together.
+- **Times are what you chose**: the last rest counts, so 10 minutes is 10 minutes.
+- The session warns you on a hand's last pull, then says "Swap".
+
 ## 1.21.0 (sw `force-1.21.0-1`)
 
 - **ARC endurance** (Train): long, easy repeaters at a target you set in 0.1 kg steps. Choose the time, pull and rest length, sets and hands; 20 min of 7 s on, 3 s off by default. Runs full screen in landscape with soft pull and rest sounds, can be paused, and pauses itself after 3 s without a reading (the lost time doesn't count as missed, and you can't resume until the scale is back). A pull counts from 60 % of the target. Missed pulls are fine; 10 in a row end the session. Sessions are saved to History with a bar per pull, and export to JSON and CSV. Small Pause and Tare buttons on the session screen. This is the plain version: the game comes next.

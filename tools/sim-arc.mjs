@@ -12,7 +12,7 @@ export function runSimulatedArc(seed = 1, { options = {}, miss = [] } = {}) {
   const samples = [];
   let block = -1;
   for (let t = -o.countdown; t < plan.total + 1.5; t += stream.nextDelay()) {
-    const b = plan.blocks.find((x) => t < x.end + 1) ?? plan.blocks.at(-1);
+    const b = plan.blocks.find((x) => t < x.end) ?? plan.blocks.at(-1);
     if (b.index !== block) {
       block = b.index;
       model.startSet(b.start, plan.protocol, o.target, { accuracy: 0.05, targets: Array.from({ length: plan.protocol.reps }, (_, i) => (miss.includes(i) ? 0 : o.target)) });
@@ -23,7 +23,7 @@ export function runSimulatedArc(seed = 1, { options = {}, miss = [] } = {}) {
 }
 
 if (process.argv[1]?.replace(/\\/g, '/').endsWith('tools/sim-arc.mjs')) {
-  const [seed = 1, minutes = 20, target = 5, hands = 'B'] = process.argv.slice(2);
+  const [seed = 1, minutes = 20, target = 5, hands = 'LR'] = process.argv.slice(2);
   const { analysis: a, plan, samples } = runSimulatedArc(Number(seed), { options: { minutes: Number(minutes), target: Number(target), hands }, miss: [3] });
   console.log(`${plan.pulls} pulls over ${(plan.total / 60).toFixed(1)} min, ${samples.length} samples`);
   console.log(`Counted ${a.counted}/${a.planned}, average ${a.meanForce.toFixed(2)} kg, ${(a.time / 60).toFixed(1)} min under tension`);

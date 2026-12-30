@@ -5,30 +5,57 @@ import { runSimulatedArc } from '../tools/sim-arc.mjs';
 
 const close = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg ?? ''} expected ${b} ± ${tol}, got ${a}`);
 
-test('defaults: 20 min of 7:3 at 5 kg is 120 pulls', () => {
+test('defaults: 20 min of 7:3 on the left hand, then straight onto the right', () => {
   assert.ok(Object.isFrozen(ARC_DEFAULTS));
   const p = arcPlan();
-  assert.equal(p.pulls, 120);
-  assert.equal(p.blocks.length, 1);
-  assert.equal(p.total, 1197); // no rest after the last pull
+  assert.equal(p.pulls, 240);
+  assert.deepEqual(p.blocks.map((b) => [b.hand, b.start, b.end]), [['L', 0, 1200], ['R', 1200, 2400]]);
+  assert.equal(p.total, 2400);
+});
+
+test('the total is the chosen time, last rest included', () => {
+  for (const hands of ['B', 'ALT']) assert.deepEqual([arcPlan({ minutes: 10, hands }).total, arcPlan({ minutes: 10, hands }).pulls], [600, 60]);
+  assert.equal(arcPlan({ minutes: 10 }).total, 1200);
+  const odd = arcPlan({ minutes: 10, hands: 'B', work: 8, rest: 3 }); // 54 pulls take 594 s, so the last rest is 6 s longer
+  assert.deepEqual([odd.pulls, odd.total], [54, 600]);
+  const end = arcPhaseAt(592, odd);
+  assert.deepEqual([end.phase, end.remaining, end.last], ['rest', 8, true]);
+  assert.equal(arcPlan({ minutes: 10, hands: 'B', sets: 2, setRest: 60 }).total, 1260);
 });
 
 test('arcOptions clamps, keeps 0.1 kg steps and ignores unknown hands', () => {
   assert.equal(arcOptions({ target: 5.1 + 0.1 + 0.1 }).target, 5.3);
   assert.equal(arcOptions({ target: 0 }).target, 0.5);
   assert.equal(arcOptions({ minutes: 999 }).minutes, 60);
-  assert.equal(arcOptions({ hands: 'toString' }).hands, 'B');
+  assert.equal(arcOptions({ hands: 'toString' }).hands, 'LR');
   assert.equal(arcOptions({ hands: 'ALT' }).hands, 'ALT');
 });
 
-test('left then right: hands change with the short switch, sets with the set rest', () => {
+test('left then right: one hand follows the other with no rest in between', () => {
   const p = arcPlan({ minutes: 1, hands: 'LR', sets: 2, setRest: 60 });
-  assert.deepEqual(p.blocks.map((b) => [b.set, b.hand, b.start]), [[0, 'L', 0], [0, 'R', 87], [1, 'L', 204], [1, 'R', 291]]);
-  const brk = arcPhaseAt(60, p);
-  assert.equal(brk.phase, 'break');
-  assert.equal(brk.hand, 'R');
-  assert.equal(brk.remaining, 27);
-  assert.equal(arcPhaseAt(88, p).pull, 6);
+  assert.deepEqual(p.blocks.map((b) => [b.set, b.hand, b.start]), [[0, 'L', 0], [0, 'R', 60], [1, 'L', 120], [1, 'R', 180]]);
+  const change = arcPhaseAt(58, p);
+  assert.deepEqual([change.phase, change.swap, change.hand, change.remaining], ['rest', true, 'R', 2]);
+  assert.deepEqual([arcPhaseAt(61, p).phase, arcPhaseAt(61, p).pull], ['pull', 6]);
+});
+
+test('both together: the rest between sets starts when the last pull ends', () => {
+  const p = arcPlan({ minutes: 1, hands: 'B', sets: 2, setRest: 60 });
+  assert.equal(p.blocks[1].start, 120);
+  assert.deepEqual([arcPhaseAt(57.5, p).phase, arcPhaseAt(57.5, p).remaining], ['break', 62.5]);
+  assert.equal(arcPhaseAt(121, p).phase, 'pull');
+});
+
+test('swapping each pull keeps swapping across sets', () => {
+  const p = arcPlan({ minutes: 1, hands: 'ALT', sets: 2, work: 8, rest: 4 }); // 5 pulls a set
+  assert.deepEqual([arcPhaseAt(49, p).hand, arcPhaseAt(61, p).hand], ['L', 'R']);
+});
+
+test('a session saved by 1.21.0 keeps its old timing', () => {
+  const p = arcPlan({ minutes: 1, hands: 'LR', switchRest: 30 });
+  assert.deepEqual(p.blocks.map((b) => [b.start, b.end]), [[0, 57], [87, 144]]);
+  assert.equal(arcPhaseAt(60, p).phase, 'break');
+  assert.equal(arcPhaseAt(56, p).phase, 'pull');
 });
 
 test('phases: countdown, pull, rest, done; swapping announces the next hand while resting', () => {
@@ -41,11 +68,13 @@ test('phases: countdown, pull, rest, done; swapping announces the next hand whil
 });
 
 test('cues are in time order, one rise and one fall per pull', () => {
-  const p = arcPlan({ minutes: 2, hands: 'LR', sets: 2 });
-  const c = arcCues(p);
-  assert.ok(c.every((x, i) => !i || x.t >= c[i - 1].t));
-  assert.equal(c.filter((x) => x.kind === 'rise').length, p.pulls);
-  assert.equal(c.filter((x) => x.kind === 'fall').length, p.pulls);
+  for (const [hands, rest] of [['LR', 3], ['LR', 2], ['B', 3], ['ALT', 5]]) {
+    const p = arcPlan({ minutes: 2, hands, rest, sets: 2 });
+    const c = arcCues(p);
+    assert.ok(c.every((x, i) => !i || x.t >= c[i - 1].t), `${hands} ${rest}`);
+    assert.equal(c.filter((x) => x.kind === 'rise').length, p.pulls);
+    assert.equal(c.filter((x) => x.kind === 'fall').length, p.pulls);
+  }
 });
 
 test('a pull counts from 60 % of the target held for half of it', () => {
@@ -88,6 +117,6 @@ test('stopping early only counts pulls that had finished', () => {
 
 test('CSV has one row per ARC pull', () => {
   const { samples } = runSimulatedArc(1, { options: { minutes: 1 } });
-  const csv = recordsToCSV([{ id: 'arc-1', type: 'arc', createdAt: 0, options: { minutes: 1 }, elapsed: 60, samples }]);
-  assert.equal(csv.trim().split('\n').length, 7);
+  const csv = recordsToCSV([{ id: 'arc-1', type: 'arc', createdAt: 0, options: { minutes: 1 }, elapsed: 120, samples }]);
+  assert.equal(csv.trim().split('\n').length, 13);
 });

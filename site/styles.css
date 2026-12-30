@@ -660,16 +660,46 @@ textarea.field { resize: vertical; min-height: 80px; font: inherit; }
 
 /* ---------- ARC endurance ---------- */
 .mode-icon.rose, .h-kind.arc { background: rgba(255, 138, 128, 0.13); color: #ff9d92; }
-.arc-target { display: grid; justify-items: center; gap: 10px; padding: 16px 12px; margin-bottom: 6px; border-radius: var(--r-lg); background: var(--surface); border: 1px solid var(--line); }
+.arc-target { display: grid; justify-items: center; gap: 6px; padding: 10px 12px; border-radius: var(--r-lg); background: var(--surface); border: 1px solid var(--line); }
 .arc-nudge { display: grid; grid-template-columns: 1fr 1fr minmax(104px, 1.8fr) 1fr 1fr; gap: 6px; align-items: center; width: 100%; }
 .arc-nudge button { min-height: 52px; padding: 0; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--surface-2); font: 600 20px/1 var(--font-display); font-variant-numeric: tabular-nums; }
 .arc-nudge button:active { background: var(--line); }
 .arc-nudge output { text-align: center; font: 700 46px/1 var(--font-display); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .arc-nudge small { font-size: 18px; color: var(--muted); }
-.arc-hands { margin: 14px 0; }
+.arc-hands { margin: 10px 0; }
+.arc-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; }
+.arc-tile { position: relative; }
+.arc-tile.full { grid-column: 1 / -1; }
+.arc-tile .form-label { position: absolute; inset: 9px 0 auto; text-align: center; font-size: 13px; pointer-events: none; }
+.arc-tile .stepper { justify-content: space-between; }
+.arc-tile .stepper button { height: 60px; flex: none; }
+.arc-tile .stepper output { min-width: 0; padding-top: 20px; font-size: 22px; }
 .arc-hands .segmented button { font-size: 14px; line-height: 1.15; padding: 0 4px; }
-.arc-summary { text-align: center; font: 600 22px/1.2 var(--font-display); color: #cfccc6; margin: 16px 0 4px; }
-.arc-summary b { color: var(--chalk); }
+.arc-summary { text-align: center; color: #cfccc6; margin: 12px 0 10px; }
+.arc-summary b { display: block; font: 700 26px/1.1 var(--font-display); color: var(--chalk); font-variant-numeric: tabular-nums; }
+.arc-go { display: grid; gap: 6px; }
+/* The whole setup fits on one screen: no scrolling. */
+.arc-setup { padding-bottom: 0; margin-bottom: -12px; }
+.arc-setup .screen-head { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 0 0 8px; }
+.arc-setup .screen-head h1 { font-size: 28px; }
+@media (max-height: 740px) {
+  .arc-setup { padding-top: 0; }
+  .arc-setup .arc-target { gap: 2px; padding: 8px 12px; }
+  .arc-setup .arc-nudge button { min-height: 46px; }
+  .arc-setup .arc-hands { margin: 8px 0; }
+  .arc-setup .segmented button { min-height: 40px; }
+  .arc-setup .arc-tiles { gap: 6px 8px; }
+  .arc-setup .arc-tile .stepper button { height: 54px; }
+  .arc-setup .arc-tile .form-label { top: 6px; }
+  .arc-setup .arc-tile .stepper output { padding-top: 17px; }
+  .arc-setup .arc-summary { margin: 8px 0 6px; font-size: 14px; }
+  .arc-setup .arc-summary b { font-size: 22px; }
+  .arc-setup .start-btn { min-height: 54px; }
+}
+@media (max-height: 660px) {
+  .arc-setup .arc-target .small { display: none; }
+  .arc-setup .arc-go { gap: 2px; }
+}
 .center { text-align: center; }
 
 .arc-running { padding: 0; height: 100dvh; overflow: hidden; position: relative; display: flex; flex-direction: column; background: var(--surface); transition: background-color 0.25s; }

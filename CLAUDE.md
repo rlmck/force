@@ -22,7 +22,7 @@ node tools/sim-cf.mjs 1               # headless simulated CF test (seed)
 node tools/sim-rehab.mjs 1 8 1,1,2    # headless rehab session: seed, target kg, pain per working set
 node tools/sim-warmup.mjs 1 50        # headless warm-up: seed, simulated max kg
 node tools/sim-strength.mjs 1 1 20 LR  # headless 3-6-9 ladder session: seed, session 1–8, load kg, LR or B
-node tools/sim-arc.mjs 1 20 5 B        # headless ARC session: seed, minutes, target kg, B, LR or ALT
+node tools/sim-arc.mjs 1 20 5 LR       # headless ARC session: seed, minutes, target kg, B, LR or ALT
 node tools/serve.mjs                  # serves site/ at http://localhost:5173/ (Web Bluetooth works on localhost)
 node tools/make-icons.mjs             # regenerate site/icons/*
 ```
