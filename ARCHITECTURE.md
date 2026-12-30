@@ -56,7 +56,7 @@ The rehab runner (`#rehab/run`) is a small state machine in module state `run`: 
 - `source.mode`: `none | ble | sim`. `source.status`: `idle | picking | scanning | error`.
 - Events: `sample` (`detail = { t, raw, f, hex, parsed, dup }`, `f` is tared kg), `status`, `tare`.
 - `source.value`: latest tared kg. `source.zero()`: software tare from the last ~0.6 s.
-- `source.signal()`: `none | waiting | live | stale (> 1 s) | lost (> 3 s)`. `source.stats(windowS)`: rate, jitter, gaps, steady seconds.
+- `source.signal()`: `none | waiting | live | stale (> 1 s) | lost (> 3 s)`, with `off: true` after 10 s (the top-bar chip then says "Scale off: turn it on"). `source.stats(windowS)`: rate, jitter, gaps, steady seconds.
 - Simulator hooks: `simStartCF(t0)`, `simStartSet(t0, protocol, target)`, `simStartWarmup(t0, protocol, efforts)`, `simStartStrength(t0, protocol, target, topSet)`, `simStopCF()`, `simQuiet(on)`.
 - The simulator is a developer tool, not in Settings. Open the app with `?sim=1` to turn it on and `?sim=0` to turn it off (it persists in `settings.simulator`). While it is on, tapping the scale chip offers to turn it off.
 - `now()` is `performance.now() / 1000`. All test timelines use it.

@@ -149,9 +149,11 @@ export function mountPull(view) {
       ? 'Hang the scale from a bar or eyelet, press its button to wake it, then connect.'
       : sig.state === 'waiting'
         ? 'Waiting for the first reading. Press the button on the scale to wake it.'
-        : sig.state === 'lost'
-          ? 'No readings for a few seconds. The scale may have gone to sleep: press its button.'
-          : `Pulls over ${force(settings.get('pullThreshold'))} ${unit()} are logged automatically.`;
+        : sig.off
+          ? 'Turn the scale on and readings carry on. No need to connect again.'
+          : sig.state === 'lost'
+            ? 'No readings for a few seconds. The scale may have gone to sleep: press its button.'
+            : `Pulls over ${force(settings.get('pullThreshold'))} ${unit()} are logged automatically.`;
     raf = requestAnimationFrame(frame);
   };
   frame();

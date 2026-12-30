@@ -2,8 +2,9 @@
 
 `APP_VERSION` (core.js) and `package.json` follow the release. `VERSION` in `site/sw.js` gets a `-n` suffix that is bumped on every deploy.
 
-## 1.20.0 (sw `force-1.20.0-1`)
+## 1.20.0 (sw `force-1.20.0-2`)
 
+- **Scale off**: after 10 s without a reading, the top-right chip stops counting and says "Scale off: turn it on". The Pull screen adds that there is no need to connect again.
 - **Force Routes removed**: Ross scrapped the climbing game (21 Dec 2026). `/game/`, its tests and the Portland map tools are gone; the training app is unchanged. Versions 1.7.0 to 1.19.0 below were game releases, kept here as history.
 
 ## 1.19.0 (sw `force-1.19.0-1`)

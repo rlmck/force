@@ -40,7 +40,7 @@ function renderChip() {
     label = `${s.since.toFixed(1)} s`;
   } else {
     cls += ' lost';
-    label = `No signal ${Math.floor(s.since)} s`;
+    label = s.off ? 'Scale off: turn it on' : `No signal ${Math.floor(s.since)} s`;
   }
   chip.className = cls;
   chip.replaceChildren(h('span', { class: 'dot' }), label);
