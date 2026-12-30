@@ -18,6 +18,7 @@ const DEFAULTS = {
   warmupGrip: 'half', // key of WARMUP_GRIPS
   warmup: {}, // overrides for WARMUP_INFERRED (pull and rest length)
   arc: {}, // last used ARC setup (arcOptions)
+  arcBlock: null, // ARC training block: { id, startDate, weeks, base, step, done, on } (arcBlockAt)
 };
 const KEY = 'force.settings';
 

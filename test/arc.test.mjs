@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ARC_DEFAULTS, arcOptions, arcPlan, arcPhaseAt, arcCues, arcCounts, arcSilent, analyzeArc, recordsToCSV } from '../site/js/core.js';
+import { ARC_DEFAULTS, arcOptions, arcPlan, arcPhaseAt, arcCues, arcCounts, arcSilent, analyzeArc, arcBlockAt, arcBlockCounts, arcBlockStep, arcBlockTargets, recordsToCSV } from '../site/js/core.js';
 import { runSimulatedArc } from '../tools/sim-arc.mjs';
 
 const close = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg ?? ''} expected ${b} ± ${tol}, got ${a}`);
@@ -142,4 +142,26 @@ test('CSV has one row per ARC pull', () => {
   const { samples } = runSimulatedArc(1, { options: { minutes: 1 } });
   const csv = recordsToCSV([{ id: 'arc-1', type: 'arc', createdAt: 0, options: { minutes: 1 }, elapsed: 127, samples }]);
   assert.equal(csv.trim().split('\n').length, 13);
+});
+
+test('training block: the suggested step is 5 %, rounded down to 0.1 kg', () => {
+  assert.deepEqual([5, 6, 1, 20].map(arcBlockStep), [0.2, 0.3, 0.1, 1]);
+  assert.deepEqual(arcBlockTargets({ base: 5, step: 0.2, weeks: 4 }), [5, 5.2, 5.4, 5.6]);
+});
+
+test('training block: the target goes up weekly, and waits when a week is missed', () => {
+  const b = { startDate: '2026-12-30', weeks: 3, base: 5, step: 0.2, done: [] };
+  const at = (today, done) => { const x = arcBlockAt({ ...b, done }, today); return [x.week, x.target, x.next, x.complete]; };
+  assert.deepEqual(at('2026-12-30', []), [0, 5, null, false]);
+  assert.deepEqual(at('2027-01-20', []), [0, 5, null, false], 'nothing done: still week 1');
+  assert.deepEqual(at('2027-01-05', ['2026-12-31']), [0, 5, '2027-01-06', false]);
+  assert.deepEqual(at('2027-01-06', ['2026-12-31', '2027-01-02']), [1, 5.2, null, false]);
+  assert.deepEqual(at('2027-01-25', ['2026-12-31']), [1, 5.2, null, false], 'week 2 missed: it waits');
+  assert.deepEqual(at('2027-01-26', ['2026-12-31', '2027-01-25']), [1, 5.2, '2027-02-01', false], 'its 7 days start again');
+  assert.deepEqual(at('2027-01-20', ['2026-12-30', '2027-01-06', '2027-01-13']), [2, 5.4, null, true]);
+});
+
+test('training block: half the planned pulls make a session count', () => {
+  assert.ok(arcBlockCounts({ counted: 60, planned: 120 }));
+  assert.ok(!arcBlockCounts({ counted: 59, planned: 120 }));
 });

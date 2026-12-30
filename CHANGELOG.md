@@ -2,6 +2,24 @@
 
 `APP_VERSION` (core.js) and `package.json` follow the release. `VERSION` in `site/sw.js` gets a `-n` suffix that is bumped on every deploy.
 
+## 1.25.0 (sw `force-1.25.0-1`)
+
+- **Low and close**: the birds now skim the water and the ground (about 2.5 m up on a glide, 8.5 m on target) and thread between trees, boulders and sea stacks in every place, with their shadows below them. The others tuck in where it is tight. Trees are planted clear of the bird and the camera, so nothing blocks the view.
+- **Drifting camera**: within each place the view slowly swings round, nearer and further, about 2 minutes there and back. Views are closer to the bird, and change over 14 s.
+- **Progress line** at the bottom of the flight: a small bird travels along it, with a dot for each new place and a tick for the hand swap.
+- Carrying on after a pause no longer makes the bird drop or the companions jump.
+
+## 1.24.0 (sw `force-1.24.0-1`)
+
+- **ARC keeps every reading**: from Start to the end, on real time, including while paused, with each pause, tare, skipped rest and lost signal logged beside them.
+- **Detailed session analysis**, on the result page and in History. "Every reading" charts the whole recording: zoom to 5 min, 1 min or 15 s, drag, pinch, or tap a pull to read it. The load, time pulling, average, peak and readings for whatever stretch is showing are added up underneath. Pulls are found from the force itself, not the planned 7 s. Below that: time at each effort, left against right, first third against last, every pause and dropout, and tables of every pull and every minute.
+- **Readings CSV** exports every reading. The old CSV is now "Pulls CSV".
+- Older sessions get the same analysis from what they saved, without their pauses.
+
+## 1.23.0 (sw `force-1.23.0-1`)
+
+- **ARC training block**: on the ARC page, choose "Training block" instead of "Single session" for 3 or 4 weeks where the target goes up a little each week. The step starts at about 5 % (0.2 kg on 5 kg) and you can change it. The weeks and their targets show under the weight; tap them to change or end the block. A week needs one session with at least half the pulls counted. Miss a week and the target waits. Single sessions are unchanged and don't touch the block.
+
 ## 1.22.3 (sw `force-1.22.3-1`)
 
 - **Lost signal, gentler**: ARC now plays on for 7 s without a reading. If the scale is back within 10 s it carries straight on; after a longer gap it goes back to the last reading and gives a 3, 2, 1. A pull mostly lost to a dropout is no longer a miss.

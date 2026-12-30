@@ -91,6 +91,40 @@ Long, easy repeaters for local endurance (ARC: aerobic restoration and capillari
 
 The session can be paused, and it pauses itself if the app is hidden or no reading arrives for **7 s** (the real scale often drops out for a few seconds and comes back, and shorter limits broke up sessions). If readings return within **10 s** of the last one, it carries straight on. After a longer gap it goes back to the last reading and carries on after a 3 s lead-in. Silence is never judged as a missed pull: judging waits for the next reading, a gap inside a pull is bridged between the readings either side, and a pull with more than half its time in gaps longer than 1 s (`arcSilent`) is neither counted nor a miss. Any other pause waits for Resume. **Tare** zeroes the scale at any point except while loaded in a pull. Session time stops while paused, so samples stay on one timeline. `analyzeArc` re-derives every result from the raw samples, running `analyzeRep` on each pull. Average pull is the mean of the pulls' mean force, weighted by time. The bird, camera, weather and sound only show the live force (`arcFlight`: height in proportion to the pull up to the target, flattening off above it). They never change what counts. Sessions saved by 1.21.0 keep that release's timing (no last rest, 30 s to change hands), which their saved `switchRest` marks.
 
+### Training block
+
+Optional: the same session, with a target that goes up a little each week (progressive overload, Ross, Dec 2026). The numbers are in `ARC_BLOCK`. Those marked **Inferred** are judgement calls, not from a published ARC programme.
+
+| Rule | Value | Source |
+|---|---|---|
+| Length | **4 weeks**, or 3 | Ross |
+| Weekly step | The same number of kg each week: **5 %** of the first week's target, rounded down to 0.1 kg (at least 0.1). 5 kg gives 5.0, 5.2, 5.4, 5.6. Editable, 0.1–5 kg | **Inferred** |
+| Week | 7 days from the week's first day (`arcBlockAt`) | **Inferred** |
+| Missed week | The target waits. A week only ends once it has a session, and after a gap its 7 days start again from that session | **Inferred** |
+| Session that counts | At least **50 %** of the planned pulls counted (`donePct`) | **Inferred** |
+| Changing the target | Moves every week of the block by the same amount | **Inferred** |
+
+Only the target changes. Time, pull, rest and hands stay as you last set them. A single session can be done at any time and doesn't touch the block. The next block is offered from the last week's target.
+
+### Detailed analysis
+
+`analyzeArcRecording` works on every reading in real time, not on the planned pull windows. It never changes what counts. All thresholds are **Inferred** and live in the frozen `ARC_ANALYSIS`.
+
+| Rule | Value |
+|---|---|
+| Recording | Every reading from Start to the end, pauses included. Force is after tare; each tare is logged with its new zero |
+| Load | ∫ F dt over the readings (trapezoidal, real timestamps, never below zero), in kg·s. 5 kg for 10 s is 50 kg·s |
+| Lost signal | More than **1 s** between readings (`gap`). Nothing is filled in: that time adds no load and no pulling time, and is reported |
+| Pulling | Force above **20 %** of the target (`onPct`), and at least **0.5 kg** (`onMin`), or half the target if that is less |
+| A pull | From the force rising through that level to it falling back, at least **0.5 s** (`minPull`), whenever it happened. A dropout under **3 s** (`bridge`), and shorter than the rest, with a loaded reading either side stays one pull; a longer one cuts it |
+| Hand | From the planned pull whose middle is nearest on the session clock. None while paused, unless both hands are used |
+| Average | Load ÷ time with a signal. A pull's own average includes the load-in and letting go |
+| Wobble | SD ÷ mean of the readings, leaving out the first 1 s and last 0.5 s. Needs 5 readings |
+| Effort levels | Time from the pulling level to **60, 90, 110, 130 %** of the target, and over |
+| First and last third | Average over the first and last third of each hand's pulls, with at least 2 pulls in each |
+
+Totals cover the whole recording, so a pull made while paused is in them, and is marked as such. Sessions from before 1.24.0 use their saved `samples`, with pauses cut out.
+
 ## Max strength
 
 The Max strength mode runs Steve Bechtel's 3-6-9 ladders on the scale, as described at <https://strengthclimbing.com/steve-bechtels-3-6-9-ladders/> (Ross's choice, Dec 2026; it replaced the book's hangboard routines from 1.4.0). Rows marked **Inferred** are judgement calls, mostly where hangs on a hangboard had to be adapted to pulling on a scale. Every number is in `STRENGTH_DEFAULTS`; the editable ones are in `STRENGTH_INFERRED` (Settings → Max strength), and each session saves the values it used.
