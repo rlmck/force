@@ -615,7 +615,7 @@ export class FlightScene {
     const flap = clamp(f.deep * 1.15);
     const sin = Math.sin(f.phase);
     const late = Math.sin(f.phase - 1.05);
-    const glide = 0.1 + 0.025 * Math.sin(this.clock * 1.3 + f.seed);
+    const glide = 0.22 + 0.03 * Math.sin(this.clock * 1.3 + f.seed);
     const shoulder = lerp(glide, 0.16 + 0.78 * sin, flap);
     const wrist = lerp(-0.1 + 0.02 * Math.sin(this.clock * 2.1 + f.seed), 0.62 * late - 0.1, flap);
     const fold = lerp(0.06, 0.12 + 0.55 * Math.max(0, Math.cos(f.phase)), flap); // tuck the hand on the way up

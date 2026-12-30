@@ -5,17 +5,16 @@ import { runSimulatedArc } from '../tools/sim-arc.mjs';
 
 const close = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg ?? ''} expected ${b} ± ${tol}, got ${a}`);
 
-test('defaults: 20 min of 7:3 on the left hand, then straight onto the right', () => {
+test('defaults: 20 min of 7:3 on the left hand, 10 s to swap, then the right', () => {
   assert.ok(Object.isFrozen(ARC_DEFAULTS));
   const p = arcPlan();
   assert.equal(p.pulls, 240);
-  assert.deepEqual(p.blocks.map((b) => [b.hand, b.start, b.end]), [['L', 0, 1200], ['R', 1200, 2400]]);
-  assert.equal(p.total, 2400);
+  assert.deepEqual(p.blocks.map((b) => [b.hand, b.start, b.end]), [['L', 0, 1200], ['R', 1207, 2407]]);
+  assert.equal(p.total, 2407); // the 3 s rest is part of the 10 s
 });
 
 test('the total is the chosen time, last rest included', () => {
   for (const hands of ['B', 'ALT']) assert.deepEqual([arcPlan({ minutes: 10, hands }).total, arcPlan({ minutes: 10, hands }).pulls], [600, 60]);
-  assert.equal(arcPlan({ minutes: 10 }).total, 1200);
   const odd = arcPlan({ minutes: 10, hands: 'B', work: 8, rest: 3 }); // 54 pulls take 594 s, so the last rest is 6 s longer
   assert.deepEqual([odd.pulls, odd.total], [54, 600]);
   const end = arcPhaseAt(592, odd);
@@ -31,12 +30,22 @@ test('arcOptions clamps, keeps 0.1 kg steps and ignores unknown hands', () => {
   assert.equal(arcOptions({ hands: 'ALT' }).hands, 'ALT');
 });
 
-test('left then right: one hand follows the other with no rest in between', () => {
+test('left then right: 10 s from the last pull on one hand to the first on the other', () => {
   const p = arcPlan({ minutes: 1, hands: 'LR', sets: 2, setRest: 60 });
-  assert.deepEqual(p.blocks.map((b) => [b.set, b.hand, b.start]), [[0, 'L', 0], [0, 'R', 60], [1, 'L', 120], [1, 'R', 180]]);
+  assert.deepEqual(p.blocks.map((b) => [b.set, b.hand, b.start]), [[0, 'L', 0], [0, 'R', 67], [1, 'L', 134], [1, 'R', 201]]);
   const change = arcPhaseAt(58, p);
-  assert.deepEqual([change.phase, change.swap, change.hand, change.remaining], ['rest', true, 'R', 2]);
-  assert.deepEqual([arcPhaseAt(61, p).phase, arcPhaseAt(61, p).pull], ['pull', 6]);
+  assert.deepEqual([change.phase, change.swap, change.hand, change.remaining], ['break', true, 'R', 9]);
+  assert.deepEqual([arcPhaseAt(68, p).phase, arcPhaseAt(68, p).pull], ['pull', 6]);
+  const long = arcPlan({ minutes: 1, work: 5, rest: 15 }); // the normal rest is already longer than the swap
+  assert.equal(long.blocks[1].start, 60);
+  assert.deepEqual([arcPhaseAt(50, long).phase, arcPhaseAt(50, long).swap], ['rest', true]);
+});
+
+test('a session saved before the 10 s swap keeps going straight over', () => {
+  const { swapRest, ...before } = arcOptions({ minutes: 1 });
+  assert.equal(swapRest, 10);
+  assert.equal(arcPlan(before).blocks[1].start, 60);
+  assert.equal(arcPlan(arcOptions({ minutes: 1 })).blocks[1].start, 67);
 });
 
 test('both together: the rest between sets starts when the last pull ends', () => {
@@ -117,6 +126,6 @@ test('stopping early only counts pulls that had finished', () => {
 
 test('CSV has one row per ARC pull', () => {
   const { samples } = runSimulatedArc(1, { options: { minutes: 1 } });
-  const csv = recordsToCSV([{ id: 'arc-1', type: 'arc', createdAt: 0, options: { minutes: 1 }, elapsed: 120, samples }]);
+  const csv = recordsToCSV([{ id: 'arc-1', type: 'arc', createdAt: 0, options: { minutes: 1 }, elapsed: 127, samples }]);
   assert.equal(csv.trim().split('\n').length, 13);
 });

@@ -2,6 +2,10 @@
 
 `APP_VERSION` (core.js) and `package.json` follow the release. `VERSION` in `site/sw.js` gets a `-n` suffix that is bumped on every deploy.
 
+## 1.22.2 (sw `force-1.22.2-1`)
+
+- **10 s to swap hands** in "Left, then right", from the last pull on one hand to the first on the other. Each hand still gets its full time. Older sessions keep the timing they were done with.
+
 ## 1.22.1 (sw `force-1.22.1-1`)
 
 - **Smoother flight**: the live bar and number at the bottom, the bird and the sound now glide between the scale's readings (about 6 a second) instead of stepping. The ground also moves more evenly. Counting still uses the raw readings.

@@ -65,8 +65,8 @@ function setupView(view) {
     const many = o.sets > 1;
     timeLabel.textContent = o.hands === 'LR' ? 'Time per hand' : many ? 'Time per set' : 'Time';
     setsLabel.textContent = o.hands === 'LR' ? 'Sets per hand' : 'Sets';
-    total.textContent = `${minutes(plan.total)} total`;
-    split.textContent = o.hands === 'LR' ? `Left ${o.minutes} min, then right ${o.minutes} min${many ? `, ${times(o.sets)}` : ''}. ${plan.pulls / 2} pulls each.`
+    total.textContent = `${o.hands === 'LR' ? `${o.minutes * 2 * o.sets} min` : minutes(plan.total)} total`;
+    split.textContent = o.hands === 'LR' ? `Left ${o.minutes} min, ${o.swapRest} s to swap, right ${o.minutes} min${many ? `, ${times(o.sets)}` : ''}. ${plan.pulls / 2} pulls each.`
       : o.hands === 'ALT' ? `Left and right take turns. ${plan.pulls} pulls, shared.`
         : `Both hands. ${plan.pulls} pulls${many ? `, ${clock(o.setRest)} rest between sets` : ''}.`;
     tiles.classList.toggle('three', o.hands === 'B' && many);
@@ -333,8 +333,8 @@ function readout() {
   return {
     el, ph, paused, lead, live, sig,
     pulling: !paused && ph.phase === 'pull',
-    word: lead ? 'Ready' : paused ? 'Paused' : { countdown: 'Ready', pull: 'Pull', rest: 'Rest', swap: 'Swap', break: 'Rest', done: 'Done' }[ph.phase === 'rest' && ph.swap ? 'swap' : ph.phase],
-    secs: lead ? Math.max(1, Math.ceil(run.resumeAt - now())) : paused || ph.phase === 'done' ? '' : ph.phase === 'break' ? clock(ph.remaining) : Math.max(1, Math.ceil(ph.remaining)),
+    word: lead ? 'Ready' : paused ? 'Paused' : { countdown: 'Ready', pull: 'Pull', rest: 'Rest', swap: 'Swap', break: 'Rest', done: 'Done' }[ph.swap ? 'swap' : ph.phase],
+    secs: lead ? Math.max(1, Math.ceil(run.resumeAt - now())) : paused || ph.phase === 'done' ? '' : ph.phase === 'break' && !ph.swap ? clock(ph.remaining) : Math.max(1, Math.ceil(ph.remaining)),
     cue: paused && !lead ? (!live ? (source.mode === 'none' ? 'The scale is not connected.' : sig.off ? 'The scale is off. Turn it on to carry on.' : 'No signal. Press the button on the scale to wake it.') : run.why || '')
       : lead && run.back ? 'The scale is back. Carrying on.'
         : ph.phase === 'countdown' ? 'Hands off the scale.'
@@ -364,7 +364,7 @@ function controls() {
     b.link.hidden = !(off && source.mode === 'none');
     b.pause.classList.toggle('primary', paused && !lead);
     b.end.hidden = !paused || lead;
-    b.skip.hidden = paused || ph.phase !== 'break' || ph.remaining <= 6;
+    b.skip.hidden = paused || ph.phase !== 'break' || ph.swap || ph.remaining <= 6;
   };
   return b;
 }

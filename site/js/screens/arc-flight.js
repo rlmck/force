@@ -164,7 +164,7 @@ export function flightView(view, { run, readout, buttons, onLost }) {
     const el = ahead + r.el + (r.paused || stamp == null ? 0 : Math.max(-0.05, Math.min(0, stamp / 1000 - now())));
     const kg = Math.max(0, source.value ?? 0);
     const frozen = r.paused;
-    scene.render({ el, dt, force: frozen ? 0 : kg, target: o.target, frozen, calm: r.ph.phase === 'countdown' || (r.ph.phase === 'break' && r.ph.remaining > 6) ? 1 : 0 });
+    scene.render({ el, dt, force: frozen ? 0 : kg, target: o.target, frozen, calm: r.ph.phase === 'countdown' || (r.ph.phase === 'break' && !r.ph.swap && r.ph.remaining > 6) ? 1 : 0 });
 
     const stop = scene.trip.at(Math.max(0, r.el));
     const here = stop.f > 0.5 ? stop.keyB : stop.keyA;

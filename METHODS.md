@@ -82,7 +82,7 @@ Long, easy repeaters for local endurance (ARC: aerobic restoration and capillari
 |---|---|
 | Set | **20 min** of **7 s** pull, **3 s** rest at **5 kg** by default, after a 5 s countdown. Time 1–60 min, pull 3–30 s, rest 2–30 s, target 0.5–80 kg in 0.1 kg steps |
 | Pulls per set | Time ÷ (pull + rest), rounded down. A set lasts exactly the chosen time, last rest included, so the last rest is stretched when the numbers don't divide evenly |
-| Hands | Left, then right by default: the left does the full time, then the right starts straight away while the left rests, so 10 min per hand is 20 min in total. Or swap each pull (the time is shared), or both together |
+| Hands | Left, then right by default: the left does the full time, then the right starts while the left rests, so 10 min per hand is 20 min in total. **10 s** to swap (`swapRest`), from the last pull on one hand to the first on the other, with the normal rest inside it (Ross). Or swap each pull (the time is shared), or both together |
 | Sets | 1–6 (per hand for left, then right). No rest between sets when the hands swap, because one rests while the other works. Both together: 3 min between (0:30–10:00) |
 | A pull counts | Force at or above **60 %** of the target (`countPct`) for at least **50 %** of the pull (`holdPct`), from time in band on real timestamps. Pulling harder than the target still counts |
 | "Ease off" | Shown above **130 %** of the target (`heavyPct`). Nothing else happens |

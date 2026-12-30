@@ -1,7 +1,7 @@
 // Force — pure analysis functions. No DOM, no browser APIs: everything here runs in Node tests too.
 // Times are in seconds, forces in kg. Sample arrays are [[t, f], ...] sorted by t.
 
-export const APP_VERSION = '1.22.1';
+export const APP_VERSION = '1.22.2';
 export const KG_TO_N = 9.80665;
 
 // ---------------------------------------------------------------------------------------------
@@ -1146,6 +1146,7 @@ export const ARC_DEFAULTS = Object.freeze({
   sets: 1, // per hand when hands = 'LR'
   setRest: 180, // s between sets, both hands together only: otherwise one hand rests while the other works
   hands: 'LR', // key of ARC_HANDS
+  swapRest: 10, // s from one hand's last pull to the other's first, for 'LR' (Ross)
   countdown: 5,
   countPct: 60, // force counts from this % of the target (3 kg on a 5 kg target)
   holdPct: 50, // a pull counts when force was there for at least this % of it
@@ -1169,13 +1170,16 @@ export function arcOptions(over = {}) {
     if (over?.[k] != null && Number.isFinite(v)) o[k] = Math.min(r.max, Math.max(r.min, k === 'target' ? round1(v) : Math.round(v)));
   }
   if (Object.hasOwn(ARC_HANDS, over?.hands ?? '')) o.hands = over.hands;
+  if (over?.swapRest != null) o.swapRest = Number(over.swapRest);
+  else if (over?.countPct != null) o.swapRest = 0; // a record from before 1.22.2 (it has every option but this one): straight over
   if (over?.switchRest > 0) o.switchRest = Number(over.switchRest); // a record from 1.21.0: arcPlan keeps its old timing
   return o;
 }
 
 /**
  * The whole session on one timeline (t = 0 at the first pull cue). A block is one set on one hand (or both), and lasts
- * exactly the chosen time: its last rest is stretched to fill it. Hands follow each other straight away.
+ * exactly the chosen time: its last rest is stretched to fill it. For 'LR' the hands follow each other after `swapRest`,
+ * counted from the last pull, so the last rest is part of it.
  * → { blocks: [{ index, set, hand ('B' | 'L' | 'R' | 'ALT'), start, end, flip }], protocol, pulls, total }
  */
 export function arcPlan(opts = {}) {
@@ -1191,6 +1195,7 @@ export function arcPlan(opts = {}) {
     hands.forEach((hand, k) => {
       if (blocks.length && old) t += k ? o.switchRest : o.setRest;
       else if (blocks.length && hand === 'B') t += o.setRest;
+      else if (blocks.length && o.hands === 'LR') t += Math.max(0, o.swapRest - (length - reps * (o.work + o.rest) + o.rest));
       const index = blocks.length;
       blocks.push({ index, set, hand, start: t, end: t + length, flip: old ? 0 : (index * reps) % 2 }); // flip: keep swapping hands across sets
       t += length;
@@ -1213,7 +1218,7 @@ export function arcPhaseAt(el, plan) {
   if (waiting && waiting.start > blocks[waiting.index - 1].end) {
     // A long rest starts as soon as the last pull ends.
     const from = lastPull(blocks[waiting.index - 1]);
-    return { phase: 'break', block: waiting.index, rep: 0, pull: waiting.index * reps, hand: arcHand(waiting, 0), remaining: waiting.start - el, progress: (el - from) / (waiting.start - from) };
+    return { phase: 'break', block: waiting.index, rep: 0, pull: waiting.index * reps, hand: arcHand(waiting, 0), swap: waiting.hand !== blocks[waiting.index - 1].hand, remaining: waiting.start - el, progress: (el - from) / (waiting.start - from) };
   }
   const b = blocks.find((x) => el < x.end);
   if (el >= lastPull(b)) {
