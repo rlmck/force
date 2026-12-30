@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ARC_DEFAULTS, arcOptions, arcPlan, arcPhaseAt, arcCues, arcCounts, analyzeArc, recordsToCSV } from '../site/js/core.js';
+import { ARC_DEFAULTS, arcOptions, arcPlan, arcPhaseAt, arcCues, arcCounts, arcSilent, analyzeArc, recordsToCSV } from '../site/js/core.js';
 import { runSimulatedArc } from '../tools/sim-arc.mjs';
 
 const close = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg ?? ''} expected ${b} ± ${tol}, got ${a}`);
@@ -95,6 +95,20 @@ test('a pull counts from 60 % of the target held for half of it', () => {
   assert.ok(!arcCounts(hold(5, 3.4), 0, 7, o));
   assert.ok(arcCounts(hold(20), 0, 7, o), 'too hard still counts');
   assert.ok(!arcCounts([], 0, 7, o));
+});
+
+test('a dropout during a pull is not a miss', () => {
+  const o = arcOptions();
+  const read = (from, to, kg) => Array.from({ length: Math.round((to - from) * 6) }, (_, i) => [from + i / 6, kg]);
+  // Lost for 5 s mid-pull, still pulling when it comes back: the pull counts.
+  assert.ok(arcCounts([[-0.1, 0], ...read(0.2, 1, 5), ...read(6, 7, 5), [7.1, 0]], 0, 7, o));
+  // Lost for the whole pull: it doesn't count, but it isn't a miss either.
+  const gone = [...read(-1, 0, 0), ...read(7.2, 8, 0)];
+  assert.ok(!arcCounts(gone, 0, 7, o) && arcSilent(gone, 0, 7));
+  assert.ok(arcSilent([], 0, 7));
+  // Really not pulling, with a normal signal or a short gap: a miss.
+  assert.ok(!arcSilent(read(-1, 8, 0), 0, 7));
+  assert.ok(!arcSilent([...read(-1, 2, 0), ...read(5, 8, 0)], 0, 7));
 });
 
 test('simulated session: skipped pulls are missed, the rest count, for each hand mode', () => {

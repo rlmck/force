@@ -1,7 +1,7 @@
 // Force — pure analysis functions. No DOM, no browser APIs: everything here runs in Node tests too.
 // Times are in seconds, forces in kg. Sample arrays are [[t, f], ...] sorted by t.
 
-export const APP_VERSION = '1.22.2';
+export const APP_VERSION = '1.22.3';
 export const KG_TO_N = 9.80665;
 
 // ---------------------------------------------------------------------------------------------
@@ -1306,6 +1306,17 @@ export function arcWave(plan, lag = 0.4) {
 /** Does this pull count? samples: [t, kg]; the pull window is [start, end]. Pulling harder than the target is fine. */
 export function arcCounts(samples, start, end, opts) {
   return timeInBand(samples, start, end, (opts.target * opts.countPct) / 100, Infinity) >= opts.holdPct / 100;
+}
+
+/** Was most of this pull lost to a gap in the signal? Then it says nothing about the pull, so it is not a miss. */
+export function arcSilent(samples, start, end) {
+  let lost = 0;
+  let last = start - 1;
+  for (const [t] of [...samples.filter(([t]) => t > start - 1 && t < end), [end]]) {
+    if (t - last > 1) lost += Math.max(0, t - Math.max(start, last));
+    last = t;
+  }
+  return lost > (end - start) / 2;
 }
 
 /**

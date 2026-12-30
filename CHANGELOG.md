@@ -2,6 +2,10 @@
 
 `APP_VERSION` (core.js) and `package.json` follow the release. `VERSION` in `site/sw.js` gets a `-n` suffix that is bumped on every deploy.
 
+## 1.22.3 (sw `force-1.22.3-1`)
+
+- **Lost signal, gentler**: ARC now plays on for 7 s without a reading. If the scale is back within 10 s it carries straight on; after a longer gap it goes back to the last reading and gives a 3, 2, 1. A pull mostly lost to a dropout is no longer a miss.
+
 ## 1.22.2 (sw `force-1.22.2-1`)
 
 - **10 s to swap hands** in "Left, then right", from the last pull on one hand to the first on the other. Each hand still gets its full time. Older sessions keep the timing they were done with.

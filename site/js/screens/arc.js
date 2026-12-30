@@ -1,7 +1,7 @@
 // ARC endurance: long, easy repeaters (7 s on, 3 s off by default) at a light target, for as long as you choose.
 // Missed pulls never fail the session; only a long run of them ends it. It can be paused, so the timeline is
 // session time (`el`), which stops while paused, not wall time.
-import { ARC_HANDS, ARC_LIMITS, analyzeArc, arcCounts, arcCues, arcOptions, arcPhaseAt, arcPlan, recordsToCSV } from '../core.js';
+import { ARC_HANDS, ARC_LIMITS, analyzeArc, arcCounts, arcCues, arcOptions, arcPhaseAt, arcPlan, arcSilent, recordsToCSV } from '../core.js';
 import { source, now } from '../source.js';
 import { settings, db, newId } from '../store.js';
 import { h, icon, Gauge, niceMax, force, forceU, unit, clock, dateTime, segmented, stepper, toast, confirmSheet, drawArcChart, shareFile, nav } from '../ui.js';
@@ -12,7 +12,9 @@ import { birdPicker, birdChoice, birdName, flightView, PLAIN } from './arc-fligh
 
 const HAND = { B: 'Both hands', L: 'Left hand', R: 'Right hand' };
 const LEAD_IN = 3; // s of "get ready" after a pause
-const SIGNAL_PAUSE = 5; // s without a reading before the session pauses itself. The scale often drops out for about 3 s and comes back (Ross)
+// The scale often drops out for a few seconds and comes back (Ross). Counted from its last reading:
+const SIGNAL_PAUSE = 7; // s before the session pauses itself. Back soon after, it carries straight on
+const SIGNAL_LONG = 10; // s from which it goes back to the last reading and gives a 3, 2, 1 instead
 const put = (el, ...xs) => el.append(...xs.flat().filter((x) => x != null && x !== false));
 const minutes = (s) => { const m = Math.round(s / 6) / 10; return `${m} min`; };
 const times = (n) => (n === 2 ? 'twice' : `${n} times`);
@@ -135,7 +137,7 @@ function start(opts) {
   source.zero();
   run = {
     stage: 'run', o, plan, t0: now() + o.countdown, held: null, resumeAt: null, why: null,
-    marks: [], // per pull so far: did it count?
+    marks: [], // per pull so far: did it count? null when the signal was lost
     counted: 0, misses: 0, lastPhase: null, block: -1, savedAt: now(),
     cues: cuePlayer(arcCues(plan)),
     rec: { id: newId('arc'), type: 'arc', createdAt: Date.now(), status: 'running', options: o, elapsed: 0, samples: [], bird: birdChoice(), source: source.mode, tare: source.tare },
@@ -177,17 +179,34 @@ const scaleLive = () => source.signal().state === 'live';
 const pullEnd = (i) => { const { reps, work, rest } = run.plan.protocol; return run.plan.blocks[Math.floor(i / reps)].start + (i % reps) * (work + rest) + work; };
 function tally() {
   run.counted = run.marks.filter(Boolean).length;
-  run.misses = run.marks.length - 1 - run.marks.lastIndexOf(true);
+  run.misses = 0;
+  for (let i = run.marks.length - 1; i >= 0 && run.marks[i] !== true; i--) if (run.marks[i] === false) run.misses++;
 }
-/** The scale went quiet: go back to its last reading, so the time without it is never judged as a missed pull. */
+const lastReading = () => run.rec.samples.at(-1)?.[0] ?? -run.o.countdown;
 function pauseForSignal() {
-  const last = run.rec.samples.at(-1)?.[0] ?? -run.o.countdown;
-  run.held = Math.min(elapsed(), last);
-  while (run.marks.length && pullEnd(run.marks.length - 1) + 0.4 > run.held) run.marks.pop();
-  tally();
   pause();
   run.quiet = true;
+  run.lostSince = now() - (source.signal().since ?? 0);
   persist();
+}
+/** Paused without a signal: carry on by itself once the scale is back. */
+function waitForSignal() {
+  const long = now() - run.lostSince >= SIGNAL_LONG;
+  if (long) run.held = Math.min(run.held, lastReading()); // too long to pick up the rhythm: do the lost part again
+  if (!scaleLive()) return;
+  if (long) {
+    resume();
+    run.back = true;
+  } else {
+    run.quiet = false;
+    goOn();
+  }
+}
+function goOn() {
+  run.t0 = now() - run.held;
+  run.cues.seek(run.held);
+  run.held = null;
+  run.resumeAt = null;
 }
 
 function pause(why = null) {
@@ -228,21 +247,11 @@ function tare() {
 function tick() {
   if (!arcRunning()) return;
   const { o, plan } = run;
-  if (run.quiet && run.resumeAt == null && scaleLive()) {
-    resume();
-    run.back = true;
-  }
+  if (run.quiet) waitForSignal();
   if (run.resumeAt != null) {
     const left = run.resumeAt - now();
-    if (!scaleLive() && source.signal().since > SIGNAL_PAUSE) {
-      pause();
-      run.quiet = true;
-    } else if (left <= 0) {
-      run.t0 = now() - run.held;
-      run.cues.seek(run.held);
-      run.held = null;
-      run.resumeAt = null;
-    } else if (left <= run.pips) {
+    if (left <= 0) goOn();
+    else if (left <= run.pips) {
       if (settings.get('sound')) beep('pip');
       run.pips--;
     }
@@ -267,10 +276,10 @@ function tick() {
   while (run.marks.length < plan.pulls) {
     const to = pullEnd(run.marks.length);
     const from = to - plan.protocol.work;
-    if (el < to + 0.4) break;
+    if (el < to + 0.4 || lastReading() < to) break; // no signal just now: wait for what comes next
     const near = [];
     for (let k = run.rec.samples.length - 1; k >= 0 && run.rec.samples[k][0] > from - 2; k--) near.unshift(run.rec.samples[k]);
-    run.marks.push(arcCounts(near, from, to, o));
+    run.marks.push(arcCounts(near, from, to, o) || (arcSilent(near, from, to) ? null : false)); // null: lost, neither counted nor missed
     tally();
   }
   // The signal comes before the miss limit: silence is not a missed pull.
