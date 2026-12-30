@@ -1,7 +1,7 @@
 // Force — pure analysis functions. No DOM, no browser APIs: everything here runs in Node tests too.
 // Times are in seconds, forces in kg. Sample arrays are [[t, f], ...] sorted by t.
 
-export const APP_VERSION = '1.25.1';
+export const APP_VERSION = '1.25.2';
 export const KG_TO_N = 9.80665;
 
 // ---------------------------------------------------------------------------------------------
@@ -1135,7 +1135,7 @@ export function analyzeWarmup(samples, { pullsDone, ...opts } = {}) {
 
 // ---------------------------------------------------------------------------------------------
 // ARC: long, easy repeaters for local endurance (screens/arc.js). See METHODS.md → ARC.
-// Every number is the user's choice or Inferred. Missing a pull is fine: only a long run of misses ends the session.
+// Every number is the user's choice or Inferred. Missing a pull is fine: a run of misses only pauses the session.
 // ---------------------------------------------------------------------------------------------
 export const ARC_HANDS = Object.freeze({ LR: 'Left, then right', ALT: 'Swap each pull', B: 'Both together' });
 export const ARC_DEFAULTS = Object.freeze({
@@ -1151,7 +1151,8 @@ export const ARC_DEFAULTS = Object.freeze({
   countPct: 60, // force counts from this % of the target (3 kg on a 5 kg target)
   holdPct: 50, // a pull counts when force was there for at least this % of it
   heavyPct: 130, // "ease off" above this % of the target
-  missLimit: 10, // missed pulls in a row that end the session
+  missWarn: 3, // missed pulls in a row before the screen counts down to a pause (Ross)
+  missLimit: 5, // missed pulls in a row that pause the session (Ross)
 });
 export const ARC_LIMITS = Object.freeze({
   target: { min: 0.5, max: 80, step: 0.1 },
@@ -1350,6 +1351,16 @@ export function arcWave(plan, lag = 0.4) {
 /** Does this pull count? samples: [t, kg]; the pull window is [start, end]. Pulling harder than the target is fine. */
 export function arcCounts(samples, start, end, opts) {
   return timeInBand(samples, start, end, (opts.target * opts.countPct) / 100, Infinity) >= opts.holdPct / 100;
+}
+
+/**
+ * Missed pulls in a row up to now. marks: per pull, true (counted), false (missed) or null (lost to the signal: skipped over).
+ * `from`: pulls before this one are forgiven, because the session was paused and resumed since.
+ */
+export function arcMisses(marks, from = 0) {
+  let n = 0;
+  for (let i = marks.length - 1; i >= from && marks[i] !== true; i--) if (marks[i] === false) n++;
+  return n;
 }
 
 /** Was most of this pull lost to a gap in the signal? Then it says nothing about the pull, so it is not a miss. */
@@ -1577,7 +1588,7 @@ export function analyzeArcRecording(rec) {
     else if (e.kind === 'resume' && pauses.length) pauses.at(-1).end = e.t;
   }
   // One line for a dropout and the pause it caused; anything else keeps its own.
-  const during = (g) => pauses.find((p) => p.why !== 'user' && g.start < p.end && g.end > p.start);
+  const during = (g) => pauses.find((p) => p.why !== 'user' && p.why !== 'missed' && g.start < p.end && g.end > p.start);
   const moments = [
     ...pauses.map((p) => {
       const g = gaps.filter((x) => during(x) === p);

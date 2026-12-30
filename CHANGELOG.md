@@ -2,9 +2,13 @@
 
 `APP_VERSION` (core.js) and `package.json` follow the release. `VERSION` in `site/sw.js` gets a `-n` suffix that is bumped on every deploy.
 
-## 1.25.1 (sw `force-1.25.1-1`)
+## 1.25.2 (sw `force-1.25.2-1`)
 
 - **No page zoom**: pinching or double-tapping no longer zooms the whole app. Pinch still zooms the chart of every reading in an ARC session.
+
+## 1.25.1 (sw `force-1.25.1-1`)
+
+- **Missed pulls pause ARC, not end it**: from three missed in a row the screen counts down, and at five the session pauses until you resume. One pull that counts clears the count, and so does resuming. It used to end the session after ten.
 
 ## 1.25.0 (sw `force-1.25.0-1`)
 

@@ -1,7 +1,7 @@
 // ARC endurance: long, easy repeaters (7 s on, 3 s off by default) at a light target, for as long as you choose.
-// Missed pulls never fail the session; only a long run of them ends it. It can be paused, so the timeline is
+// Missed pulls never fail the session; a run of them pauses it. It can be paused, so the timeline is
 // session time (`el`), which stops while paused, not wall time.
-import { ARC_BLOCK, ARC_HANDS, ARC_LIMITS, ARC_STEP, analyzeArc, arcBlockAt, arcBlockCounts, arcBlockStep, arcBlockTargets, localISO, daysBetween, arcCounts, arcCues, arcOptions, arcPhaseAt, arcPlan, arcReadingsCSV, arcSilent, recordsToCSV } from '../core.js';
+import { ARC_BLOCK, ARC_HANDS, ARC_LIMITS, ARC_STEP, analyzeArc, arcBlockAt, arcBlockCounts, arcBlockStep, arcBlockTargets, localISO, daysBetween, arcCounts, arcCues, arcMisses, arcOptions, arcPhaseAt, arcPlan, arcReadingsCSV, arcSilent, recordsToCSV } from '../core.js';
 import { source, now } from '../source.js';
 import { settings, db, newId } from '../store.js';
 import { h, icon, Gauge, niceMax, force, forceU, unit, clock, dateTime, segmented, stepper, toast, sheet, confirmSheet, drawArcChart, shareFile, nav } from '../ui.js';
@@ -212,7 +212,7 @@ function start(opts, active = null) {
   run = {
     stage: 'run', o, plan, t0: now() + o.countdown, held: null, resumeAt: null, why: null,
     marks: [], // per pull so far: did it count? null when the signal was lost
-    counted: 0, misses: 0, lastPhase: null, block: -1, savedAt: now(),
+    counted: 0, misses: 0, fresh: 0, lastPhase: null, block: -1, savedAt: now(),
     cues: cuePlayer(arcCues(plan)),
     rec: { id: newId('arc'), type: 'arc', createdAt: Date.now(), status: 'running', options: o, elapsed: 0, samples: [], readings: [], events: [], recorded: 0, bird: birdChoice(), source: source.mode, tare: source.tare, ...(active ? { block: { id: active.block.id, week: active.at.week, weeks: active.block.weeks } } : {}) },
   };
@@ -237,7 +237,7 @@ const kg2 = (f) => Math.round(f * 100) / 100;
 function track() {
   const held = run.held != null;
   const t = ms(now() - run.w0);
-  if (held && !run.seen.held) run.rec.events.push({ t, kind: 'pause', el: ms(run.held), why: run.quiet ? 'signal' : run.why ? 'away' : 'user' });
+  if (held && !run.seen.held) run.rec.events.push({ t, kind: 'pause', el: ms(run.held), why: run.quiet ? 'signal' : run.missed ? 'missed' : run.why ? 'away' : 'user' });
   else if (!held && run.seen.held) run.rec.events.push({ t, kind: 'resume', el: ms(elapsed()) });
   else if (!held && Math.abs(run.t0 - run.seen.t0) > 0.01) run.rec.events.push({ t, kind: 'skip', el: ms(elapsed()) });
   run.seen = { held, t0: run.t0 };
@@ -274,8 +274,7 @@ const scaleLive = () => source.signal().state === 'live';
 const pullEnd = (i) => { const { reps, work, rest } = run.plan.protocol; return run.plan.blocks[Math.floor(i / reps)].start + (i % reps) * (work + rest) + work; };
 function tally() {
   run.counted = run.marks.filter(Boolean).length;
-  run.misses = 0;
-  for (let i = run.marks.length - 1; i >= 0 && run.marks[i] !== true; i--) if (run.marks[i] === false) run.misses++;
+  run.misses = arcMisses(run.marks, run.fresh);
 }
 const lastReading = () => run.rec.samples.at(-1)?.[0] ?? -run.o.countdown;
 function pauseForSignal() {
@@ -311,6 +310,7 @@ function pause(why = null) {
   run.why = why;
   run.quiet = false; // only a lost signal sets this: it is the one pause that ends by itself
   run.back = false;
+  run.missed = false;
   run.block = -1; // restart the simulator's block on resume
   source.simStopCF();
 }
@@ -320,7 +320,16 @@ function resume() {
   run.resumeAt = now() + LEAD_IN;
   run.pips = LEAD_IN;
   run.why = null;
+  run.missed = false;
+  if (!run.quiet) { run.fresh = run.marks.length; tally(); } // you chose to carry on: the count of misses starts again
   run.quiet = false;
+}
+/** Too many missed in a row: wait for you, rather than play on without you. */
+function pauseForMisses() {
+  pause(`${run.misses} missed in a row. Resume when you are ready.`);
+  run.missed = true;
+  if (settings.get('sound')) beep('fall');
+  persist();
 }
 /** Jump to 5 s before the next set. */
 function skipBreak() {
@@ -378,10 +387,10 @@ function tick() {
     run.marks.push(arcCounts(near, from, to, o) || (arcSilent(near, from, to) ? null : false)); // null: lost, neither counted nor missed
     tally();
   }
-  // The signal comes before the miss limit: silence is not a missed pull.
+  // The signal comes before the misses: silence is not a missed pull.
   const sig = source.signal();
   if (el < plan.total && (sig.state === 'none' || sig.state === 'waiting' || sig.since > SIGNAL_PAUSE)) return pauseForSignal();
-  if (run.misses >= o.missLimit) return finish('missed');
+  if (run.misses >= o.missLimit && run.marks.length < plan.pulls) return pauseForMisses();
   if (el >= plan.total + 1) return finish('complete');
   if (now() - run.savedAt > 30) persist();
 }
@@ -392,7 +401,7 @@ function finish(why) {
   const { rec, plan } = run;
   rec.elapsed = Math.max(0, Math.min(plan.total, elapsed()));
   rec.status = why === 'complete' ? 'complete' : 'ended';
-  rec.endedBy = why; // complete | missed | user
+  rec.endedBy = why; // complete | user ('missed' before 1.25.1)
   clearInterval(run.timer);
   source.removeEventListener('sample', onSample);
   source.removeEventListener('tare', onTare);
@@ -401,13 +410,12 @@ function finish(why) {
   source.simStopCF();
   run.stage = 'result';
   leaveLandscape();
-  if (why === 'missed' && settings.get('sound')) beep('fall');
   const a = analyzeArc(rec.samples, rec.options, rec.elapsed);
   if (!a.pulled) {
     // Nothing was pulled: leave no trace in History.
     db.delete(rec.id).catch(() => {});
     run = null;
-    toast(why === 'missed' ? `Ended after ${a.offered} missed pulls. Nothing saved.` : 'Stopped before the first pull. Nothing saved.', 3500);
+    toast(why === 'complete' ? 'Nothing was pulled. Nothing saved.' : 'Stopped before the first pull. Nothing saved.', 3500);
   } else {
     db.put(rec).catch(() => toast('Could not save this session', 3500));
     const at = creditBlock(rec, a);
@@ -452,7 +460,7 @@ function readout() {
     cue: paused && !lead ? (!live ? (source.mode === 'none' ? 'The scale is not connected.' : sig.off ? 'The scale is off. Turn it on to carry on.' : 'No signal. Press the button on the scale to wake it.') : run.why || '')
       : lead && run.back ? 'The scale is back. Carrying on.'
         : ph.phase === 'countdown' ? 'Hands off the scale.'
-          : run.misses >= o.missLimit / 2 ? `${run.misses} missed in a row. The session ends at ${o.missLimit}.`
+          : run.misses >= o.missWarn && run.misses < o.missLimit ? `${run.misses} missed in a row. Pausing in ${o.missLimit - run.misses}.`
             : swap,
     hand: HAND[ph.hand] || '',
     setNo: o.sets > 1 ? ` Set ${plan.blocks[ph.block].set + 1} of ${o.sets}` : '',
@@ -587,10 +595,8 @@ function details(rec) {
 
 function resultView(view) {
   const { a, body, stop } = details(run.rec);
-  const why = run.rec.endedBy;
   put(view,
-    h('header', { class: 'screen-head' }, h('h1', {}, a.complete ? 'Session done' : 'Session ended'),
-      why === 'missed' ? h('p', { class: 'lede' }, `It stopped after ${run.o.missLimit} missed pulls in a row. Everything up to then is saved.`) : null),
+    h('header', { class: 'screen-head' }, h('h1', {}, a.complete ? 'Session done' : 'Session ended')),
     body,
     h('div', { class: 'sticky-cta' },
       h('a', { class: 'btn primary wide', href: '#train' }, 'Done'),

@@ -158,7 +158,7 @@ function explorer(s) {
 
 // ---- the breakdown -----------------------------------------------------------------------------
 const MOMENT = {
-  user: 'Paused', away: 'Paused: you left the app', signal: 'Paused: no signal', lost: 'Signal lost', tare: 'Tared', skip: 'Skipped the rest',
+  user: 'Paused', away: 'Paused: you left the app', signal: 'Paused: no signal', missed: 'Paused: missed pulls', lost: 'Signal lost', tare: 'Tared', skip: 'Skipped the rest',
 };
 function breakdown(s, showPull) {
   const { signal } = s;
