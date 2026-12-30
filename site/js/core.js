@@ -1,7 +1,7 @@
 // Force — pure analysis functions. No DOM, no browser APIs: everything here runs in Node tests too.
 // Times are in seconds, forces in kg. Sample arrays are [[t, f], ...] sorted by t.
 
-export const APP_VERSION = '1.22.3';
+export const APP_VERSION = '1.23.0';
 export const KG_TO_N = 9.80665;
 
 // ---------------------------------------------------------------------------------------------
@@ -1203,6 +1203,50 @@ export function arcPlan(opts = {}) {
   }
   return { blocks, protocol, pulls: reps * blocks.length, total: t };
 }
+
+// Training block: the same session, with the target going up a little each week.
+export const ARC_BLOCK = Object.freeze({
+  weeks: 4,
+  weekChoices: Object.freeze([3, 4]),
+  stepPct: 5, // suggested weekly step, % of the first week's target, rounded down to 0.1 kg
+  weekDays: 7,
+  donePct: 50, // a session moves the block on when at least this % of its planned pulls counted
+});
+export const ARC_STEP = Object.freeze({ min: 0.1, max: 5, step: 0.1 }); // kg a week
+
+export const arcBlockStep = (target) => Math.min(ARC_STEP.max, Math.max(ARC_STEP.min, Math.floor((target * ARC_BLOCK.stepPct) / 10 + 1e-9) / 10));
+
+/** Target of each week, kg. */
+export const arcBlockTargets = ({ base, step, weeks }) => Array.from({ length: weeks }, (_, i) => Math.min(ARC_LIMITS.target.max, round1(base + i * step)));
+
+/**
+ * Where a training block is today. block: { startDate, weeks, base, step, done: [ISO dates of sessions that count] }.
+ * A week lasts 7 days from its first day, and only ends once it has a session: after a missed week the target waits, and
+ * the 7 days start again from the next session.
+ * → { week (0-based), targets, target, done (sessions this week), next (date the target goes up, null until this week has a session), complete }
+ */
+export function arcBlockAt(block, today) {
+  const targets = arcBlockTargets(block);
+  const days = [...(block.done || [])].sort();
+  let from = block.startDate;
+  let week = 0;
+  let next = null;
+  while (week < block.weeks) {
+    const first = days.find((d) => d >= from);
+    if (!first) { next = null; break; }
+    if (daysBetween(from, first) >= ARC_BLOCK.weekDays) from = first;
+    next = addDays(from, ARC_BLOCK.weekDays);
+    if (today < next) break;
+    from = next;
+    week++;
+  }
+  const complete = week >= block.weeks;
+  const w = Math.min(week, block.weeks - 1);
+  return { week: w, targets, target: targets[w], done: complete ? 0 : days.filter((d) => d >= from).length, next: complete ? null : next, complete };
+}
+
+/** Did this session do enough to move its block on? */
+export const arcBlockCounts = (analysis) => analysis.counted >= (analysis.planned * ARC_BLOCK.donePct) / 100;
 
 /** Hand for pull `rep` of a block. */
 export const arcHand = (block, rep) => (block.hand === 'ALT' ? ((rep + block.flip) % 2 ? 'R' : 'L') : block.hand);

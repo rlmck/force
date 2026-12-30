@@ -2,6 +2,10 @@
 
 `APP_VERSION` (core.js) and `package.json` follow the release. `VERSION` in `site/sw.js` gets a `-n` suffix that is bumped on every deploy.
 
+## 1.23.0 (sw `force-1.23.0-1`)
+
+- **ARC training block**: on the ARC page, choose "Training block" instead of "Single session" for 3 or 4 weeks where the target goes up a little each week. The step starts at about 5 % (0.2 kg on 5 kg) and you can change it. The weeks and their targets show under the weight; tap them to change or end the block. A week needs one session with at least half the pulls counted. Miss a week and the target waits. Single sessions are unchanged and don't touch the block.
+
 ## 1.22.3 (sw `force-1.22.3-1`)
 
 - **Lost signal, gentler**: ARC now plays on for 7 s without a reading. If the scale is back within 10 s it carries straight on; after a longer gap it goes back to the last reading and gives a 3, 2, 1. A pull mostly lost to a dropout is no longer a miss.

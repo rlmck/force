@@ -1,10 +1,10 @@
 // ARC endurance: long, easy repeaters (7 s on, 3 s off by default) at a light target, for as long as you choose.
 // Missed pulls never fail the session; only a long run of them ends it. It can be paused, so the timeline is
 // session time (`el`), which stops while paused, not wall time.
-import { ARC_HANDS, ARC_LIMITS, analyzeArc, arcCounts, arcCues, arcOptions, arcPhaseAt, arcPlan, arcSilent, recordsToCSV } from '../core.js';
+import { ARC_BLOCK, ARC_HANDS, ARC_LIMITS, ARC_STEP, analyzeArc, arcBlockAt, arcBlockCounts, arcBlockStep, arcBlockTargets, localISO, daysBetween, arcCounts, arcCues, arcOptions, arcPhaseAt, arcPlan, arcSilent, recordsToCSV } from '../core.js';
 import { source, now } from '../source.js';
 import { settings, db, newId } from '../store.js';
-import { h, icon, Gauge, niceMax, force, forceU, unit, clock, dateTime, segmented, stepper, toast, confirmSheet, drawArcChart, shareFile, nav } from '../ui.js';
+import { h, icon, Gauge, niceMax, force, forceU, unit, clock, dateTime, segmented, stepper, toast, sheet, confirmSheet, drawArcChart, shareFile, nav } from '../ui.js';
 import { unlockAudio, beep, cuePlayer } from '../audio.js';
 import { connectScale, keepAwake } from '../app.js';
 import { exportPayload, stamp } from './history.js';
@@ -45,24 +45,97 @@ export function mountArc(view) {
   };
 }
 
+// ---- training block ----------------------------------------------------------------------------
+const kg = (v) => v.toFixed(1);
+/** The block and where it is today, or null when there is none or it is finished. */
+function activeBlock() {
+  const block = settings.get('arcBlock');
+  const at = block && arcBlockAt(block, localISO());
+  return at && !at.complete ? { block, at } : null;
+}
+const setBlock = (change) => settings.set('arcBlock', change && { ...settings.get('arcBlock'), ...change });
+
+/** Start a block, or change the one that is running. `base` is the first week's target for a new one. */
+async function blockSheet(base) {
+  const active = activeBlock();
+  const d = active ? { ...active.block } : { base, weeks: ARC_BLOCK.weeks, step: arcBlockStep(base) };
+  const weeksRow = h('div', { class: 'arc-weeks' });
+  const draw = () => weeksRow.replaceChildren(...weekCells(arcBlockTargets(d), active ? active.at.week : 0));
+  draw();
+  const next = active?.at.next;
+  const v = await sheet({
+    title: active ? `Week ${active.at.week + 1} of ${active.block.weeks}` : 'Training block',
+    body: h('div', { class: 'arc-block-form' },
+      segmented(ARC_BLOCK.weekChoices.map((n) => ({ value: n, label: `${n} weeks` })), d.weeks, (n) => { d.weeks = n; draw(); }),
+      h('div', { class: 'arc-block-step' }, h('span', {}, 'Add each week'), stepper(d.step, { ...ARC_STEP, format: (x) => `${kg(x)} kg` }, (x) => { d.step = Math.round(x * 10) / 10; draw(); })),
+      weeksRow,
+      h('p', { class: 'small' }, next ? `This week is covered, and more sessions are fine. The target goes up in ${daysBetween(localISO(), next) === 1 ? '1 day' : `${daysBetween(localISO(), next)} days`}.` : `Do at least one session a week, with ${ARC_BLOCK.donePct} % of the pulls counted. Miss a week and the target waits for you.`)),
+    buttons: active
+      ? [{ label: 'End block', value: 'end', kind: 'danger-ghost' }, { label: 'Save', value: 'save', kind: 'primary' }]
+      : [{ label: 'Cancel', value: null }, { label: 'Start block', value: 'save', kind: 'primary' }],
+  });
+  if (v === 'end') setBlock(null);
+  else if (v === 'save' && active) setBlock({ weeks: d.weeks, step: d.step });
+  else if (v === 'save') settings.set('arcBlock', { id: newId('arcblock'), startDate: localISO(), done: [], on: true, ...d });
+}
+const weekCells = (targets, week) => targets.map((t, i) => h('span', { class: i === week ? 'on' : i < week ? 'past' : '' }, h('small', {}, `Week ${i + 1}`), kg(t)));
+
+/** A finished session counts towards the block it was done in. Returns the block's new position. */
+function creditBlock(rec, a) {
+  const block = settings.get('arcBlock');
+  if (!rec.block || rec.block.id !== block?.id || !arcBlockCounts(a)) return null;
+  setBlock({ done: [...block.done, localISO(new Date(rec.createdAt))] });
+  return arcBlockAt(settings.get('arcBlock'), localISO());
+}
+
 // ---- setup -------------------------------------------------------------------------------------
 function setupView(view) {
-  let o = settings.arcOptions();
+  let active = null; // the training block, when this session is part of it
+  let o;
+  const load = () => {
+    active = activeBlock();
+    if (active && !active.block.on) active = null;
+    o = arcOptions({ ...settings.get('arc'), ...(active ? { target: active.at.target } : {}) });
+  };
+  load();
   const L = ARC_LIMITS;
   const target = h('output', { 'aria-live': 'polite' });
   const total = h('b');
   const split = h('span');
   const counts = h('p', { class: 'muted small' });
+  const weeksBtn = h('button', { type: 'button', class: 'arc-weeks', 'aria-label': 'Change the training block', onclick: () => editBlock() });
+  const mode = h('div', { class: 'arc-mode' });
+  const editBlock = async () => {
+    const last = settings.get('arcBlock');
+    // A finished block carries on from its last week.
+    await blockSheet(last && !activeBlock() ? arcBlockAt(last, localISO()).targets.at(-1) : o.target);
+    load();
+    refresh();
+  };
+  const pickMode = (v) => {
+    const running = activeBlock();
+    if (v === 'block' && !running) return editBlock();
+    if (running) setBlock({ on: v === 'block' });
+    load();
+    refresh();
+  };
   const timeLabel = h('span');
   const setsLabel = h('span');
   const set = (k, v) => {
-    settings.setArc(k, v);
-    o = settings.arcOptions();
+    // In a block, changing today's target moves every week with it.
+    if (k === 'target' && active) setBlock({ base: Math.round((active.block.base + arcOptions({ target: v }).target - o.target) * 10) / 10 });
+    else settings.setArc(k, v);
+    load();
     refresh();
   };
   const refresh = () => {
     const plan = arcPlan(o);
     target.replaceChildren(o.target.toFixed(1), h('small', {}, ' kg'));
+    const running = activeBlock();
+    mode.replaceChildren(segmented([{ value: 'single', label: 'Single session' }, { value: 'block', label: running ? `Block: week ${running.at.week + 1} of ${running.block.weeks}` : 'Training block' }], active ? 'block' : 'single', pickMode));
+    weeksBtn.hidden = !active;
+    counts.hidden = !!active;
+    if (active) weeksBtn.replaceChildren(...weekCells(active.at.targets, active.at.week));
     counts.textContent = `A pull counts from ${((o.target * o.countPct) / 100).toFixed(1)} kg.`;
     const many = o.sets > 1;
     timeLabel.textContent = o.hands === 'LR' ? 'Time per hand' : many ? 'Time per set' : 'Time';
@@ -85,7 +158,7 @@ function setupView(view) {
     restTile);
 
   const picker = birdPicker((bird) => settings.setArc('bird', bird));
-  const startBtn = h('button', { class: 'btn primary wide start-btn', onclick: () => start(o) }, 'Start');
+  const startBtn = h('button', { class: 'btn primary wide start-btn', onclick: () => start(o, active) }, 'Start');
   const connectBtn = h('button', { class: 'btn primary wide', onclick: () => connectScale() }, 'Connect scale');
   const status = h('p', { class: 'muted small center' });
   put(view,
@@ -94,9 +167,9 @@ function setupView(view) {
       h('h1', {}, 'ARC endurance')),
     picker.el,
     h('div', { class: 'arc-target' },
-      h('span', { class: 'form-label' }, 'Target weight'),
+      mode,
       h('div', { class: 'arc-nudge' }, nudge(-1, '−1'), nudge(-0.1, '−0.1'), target, nudge(0.1, '+0.1'), nudge(1, '+1')),
-      counts),
+      counts, weeksBtn),
     h('div', { class: 'arc-hands' },
       segmented(Object.entries(ARC_HANDS).map(([value, label]) => ({ value, label })), o.hands, (v) => set('hands', v))),
     tiles,
@@ -130,7 +203,7 @@ function leaveLandscape() {
 }
 
 // ---- run control -------------------------------------------------------------------------------
-function start(opts) {
+function start(opts, active = null) {
   const o = arcOptions(opts);
   const plan = arcPlan(o);
   unlockAudio();
@@ -140,7 +213,7 @@ function start(opts) {
     marks: [], // per pull so far: did it count? null when the signal was lost
     counted: 0, misses: 0, lastPhase: null, block: -1, savedAt: now(),
     cues: cuePlayer(arcCues(plan)),
-    rec: { id: newId('arc'), type: 'arc', createdAt: Date.now(), status: 'running', options: o, elapsed: 0, samples: [], bird: birdChoice(), source: source.mode, tare: source.tare },
+    rec: { id: newId('arc'), type: 'arc', createdAt: Date.now(), status: 'running', options: o, elapsed: 0, samples: [], bird: birdChoice(), source: source.mode, tare: source.tare, ...(active ? { block: { id: active.block.id, week: active.at.week, weeks: active.block.weeks } } : {}) },
   };
   run.cues.seek(-o.countdown);
   source.simQuiet(false);
@@ -310,7 +383,11 @@ function finish(why) {
     db.delete(rec.id).catch(() => {});
     run = null;
     toast(why === 'missed' ? `Ended after ${a.offered} missed pulls. Nothing saved.` : 'Stopped before the first pull. Nothing saved.', 3500);
-  } else db.put(rec).catch(() => toast('Could not save this session', 3500));
+  } else {
+    db.put(rec).catch(() => toast('Could not save this session', 3500));
+    const at = creditBlock(rec, a);
+    if (at && !at.complete) toast(`Week ${at.week + 1} of ${at.targets.length} done.${at.targets[at.week + 1] ? ` Next week: ${kg(at.targets[at.week + 1])} kg.` : ' That was the last week.'}`, 4500);
+  }
   rerender();
 }
 
@@ -318,8 +395,11 @@ function finish(why) {
 export async function recoverArc() {
   try {
     for (const r of (await db.all()).filter((x) => x.type === 'arc' && x.status === 'running' && x.id !== run?.rec.id)) {
-      if (analyzeArc(r.samples, r.options, r.elapsed).pulled) await db.put({ ...r, status: 'interrupted' });
-      else await db.delete(r.id);
+      const a = analyzeArc(r.samples, r.options, r.elapsed);
+      if (a.pulled) {
+        await db.put({ ...r, status: 'interrupted' });
+        creditBlock(r, a);
+      } else await db.delete(r.id);
     }
   } catch {}
 }
