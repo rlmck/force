@@ -1,0 +1,946 @@
+// The flight, drawn in WebGL2 with no libraries or image files: faceted land, a painted sky, weather, your bird,
+// the birds that join you, and a camera that sweeps from one view to the next.
+// What the bird and the air do comes from the live force. See places.js for the world and birds.js for the birds.
+import { arcFlight, arcWave } from '../core.js';
+import { SPEED, CLIMB, journey, ground, pathZ, pathFloor, smooth, mix3, hash, n2, PLACES } from './places.js';
+import { BIRDS, BIRD_KEYS, birdMesh } from './birds.js';
+
+const TAU = Math.PI * 2;
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const ease = (dt, tau) => 1 - Math.exp(-dt / tau);
+
+// ---- shaders -------------------------------------------------------------------------------------
+const HEAD = `#version 300 es
+precision highp float;
+precision highp int;
+uniform vec3 uSky0, uSky1, uSky2, uSun, uSunCol, uLight, uShade;
+uniform float uHaze, uTime, uNight, uGlow;
+float hash1(float n) { return fract(sin(n * 127.1) * 43758.5453); }
+float hash2(vec2 p) { p = fract(p * vec2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x * 7.13); }
+float noise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash2(i), hash2(i + vec2(1, 0)), f.x), mix(hash2(i + vec2(0, 1)), hash2(i + vec2(1, 1)), f.x), f.y);
+}
+vec3 skyTone(vec3 d) {
+  float e = max(d.y, 0.0);
+  vec3 c = mix(uSky2, uSky1, smoothstep(0.0, 0.26, e));
+  c = mix(c, uSky0, smoothstep(0.14, 0.72, e));
+  float s = max(dot(d, uSun), 0.0);
+  return c + uSunCol * uGlow * (pow(s, 7.0) * 0.13 + pow(s, 50.0) * 0.2);
+}
+vec3 hazed(vec3 c, vec3 rel) {
+  float dist = length(rel);
+  vec3 d = rel / max(dist, 0.001);
+  float f = 1.0 - exp(-pow(dist * uHaze / 430.0, 1.35));
+  return mix(c, skyTone(normalize(vec3(d.x, max(d.y, 0.0) * 0.6 + 0.015, d.z))), f);
+}
+vec3 lit(vec3 col, vec3 n) {
+  float k = smoothstep(-0.3, 0.85, dot(n, uSun));
+  vec3 amb = mix(uShade, uSky1, 0.3 + 0.2 * n.y);
+  return col * (amb * 0.82 + uLight * k * 0.72);
+}
+`;
+const FLAT_N = `vec3 facet(vec3 p) { return normalize(cross(dFdx(p), dFdy(p))); }
+`;
+
+const SRC = {
+  sky: [`out vec3 vDir; uniform mat4 uInv;
+void main() {
+  vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2) * 2.0 - 1.0;
+  vec4 w = uInv * vec4(p, 1.0, 1.0);
+  vDir = w.xyz / w.w;
+  gl_Position = vec4(p, 1.0, 1.0);
+}`, `in vec3 vDir; out vec4 o; uniform float uClouds, uPull; uniform vec3 uMoonShade;
+void main() {
+  vec3 d = normalize(vDir);
+  vec3 c = skyTone(d);
+  float up = max(d.y, 0.0);
+  if (uNight > 0.01) {
+    // Stars on a grid that follows the sky, thinning towards the horizon.
+    vec2 g = vec2(atan(d.z, d.x) * 34.0, asin(clamp(d.y, -1.0, 1.0)) * 40.0);
+    vec2 id = floor(g);
+    float r = hash2(id + 7.0);
+    vec2 at = fract(g) - 0.5 - (vec2(hash2(id + 3.0), hash2(id + 5.0)) - 0.5) * 0.7;
+    at.x *= max(0.25, cos(asin(clamp(d.y, -1.0, 1.0))));
+    float tw = 0.65 + 0.35 * sin(uTime * (0.7 + 2.0 * r) + r * 40.0);
+    c += vec3(0.95, 0.97, 1.0) * uNight * step(0.72, r) * tw * smoothstep(0.075 * (0.4 + r), 0.0, length(at)) * smoothstep(0.02, 0.35, up);
+    // Aurora: three hanging curtains that brighten as you pull.
+    float az = atan(d.z, d.x);
+    for (int k = 0; k < 3; k++) {
+      float fk = float(k);
+      float base = 0.2 + 0.13 * fk + 0.05 * sin(az * 3.0 + uTime * 0.05 + fk * 2.0) + 0.02 * sin(az * 11.0 - uTime * 0.13 + fk);
+      float rays = 0.45 + 0.55 * noise(vec2(az * (26.0 + 9.0 * fk) + fk * 17.0, uTime * 0.12 + fk));
+      float y = (up - base) / (0.2 + 0.07 * uPull);
+      float curtain = smoothstep(-0.07, 0.03, y) * exp(-max(y, 0.0) * 3.4);
+      vec3 hue = mix(vec3(0.25, 1.0, 0.66), mix(vec3(0.25, 0.62, 1.0), vec3(0.72, 0.36, 1.0), fk * 0.5), clamp(y * 1.3 + fk * 0.22, 0.0, 1.0));
+      c += hue * curtain * rays * uNight * (0.17 + 0.2 * uPull) * (0.55 + 0.45 * noise(vec2(az * 2.3 + fk * 5.0, uTime * 0.03)));
+    }
+  }
+  // The sun or moon: a clean disc with a soft edge.
+  float s = dot(d, uSun);
+  float disc = smoothstep(0.9971, 0.9975, s);
+  c = mix(c, uSunCol, disc * clamp(0.3 + uGlow, 0.0, 1.0));
+  c = mix(c, uSunCol * vec3(0.86, 0.9, 0.94), disc * uNight * 0.5 * smoothstep(0.5, 0.75, noise(d.yz * 48.0)));
+  c += uSunCol * uGlow * (1.0 - disc) * pow(max(s, 0.0), 320.0) * (0.35 + 0.15 * uPull);
+  // Long flat clouds, cut from paper in two tones.
+  if (uClouds > 0.01 && d.y > 0.0) {
+    vec2 q = d.xz / (d.y + 0.16);
+    q = vec2(q.x * 0.9 + uTime * 0.006, q.y * 2.1);
+    float n = noise(q * 1.5) * 0.62 + noise(q * vec2(4.1, 5.2) + 9.0) * 0.26 + noise(q * vec2(10.0, 13.0)) * 0.12;
+    float edge = 0.72 - 0.3 * uClouds;
+    float a = smoothstep(edge, edge + 0.05, n);
+    float b = smoothstep(edge + 0.07, edge + 0.17, n);
+    vec3 cl = mix(mix(uSky2, vec3(1.0), 0.35 * (1.0 - uNight)), uSky1, b * 0.35);
+    cl += uSunCol * uGlow * pow(max(s, 0.0), 10.0) * 0.25;
+    c = mix(c, cl, a * (0.5 + 0.18 * b) * smoothstep(0.015, 0.13, d.y) * (1.0 - 0.6 * uNight));
+  }
+  o = vec4(c, 1.0);
+}`],
+
+  land: [`layout(location=0) in vec3 aPos; layout(location=1) in vec3 aCol; uniform mat4 uVP; uniform vec3 uOff; out vec3 vP; flat out vec3 vC; out float vY;
+void main() { vP = aPos + uOff; vC = aCol; vY = aPos.y; gl_Position = uVP * vec4(vP, 1.0); }`,
+  `${FLAT_N}in vec3 vP; flat in vec3 vC; in float vY; out vec4 o;
+void main() {
+  vec3 n = facet(vP);
+  vec3 c = vC * (1.0 - 0.35 * smoothstep(1.6, 0.0, vY));
+  o = vec4(hazed(lit(c, n), vP), 1.0);
+}`],
+
+  prop: [`layout(location=0) in vec3 aPos; layout(location=1) in vec4 aCol; layout(location=2) in vec4 iPos; layout(location=3) in vec4 iTint;
+uniform mat4 uVP; uniform vec3 uOff; uniform vec2 uSway; out vec3 vP; flat out vec4 vC;
+void main() {
+  float c = cos(iTint.w), s = sin(iTint.w);
+  vec3 p = vec3(aPos.x * c - aPos.z * s, aPos.y, aPos.x * s + aPos.z * c) * iPos.w;
+  float bend = aPos.y * aPos.y * iPos.w * step(aCol.a, 0.5);
+  float gust = uSway.x + uSway.y * sin(uTime * (1.5 + uSway.x * 6.0) + iPos.x * 0.13 + iPos.z * 0.09);
+  p.x += bend * gust;
+  p.y -= bend * abs(gust) * 0.25;
+  vP = p + iPos.xyz + uOff;
+  vC = vec4(aCol.a > 0.5 ? aCol.rgb : aCol.rgb * iTint.rgb, aCol.a);
+  gl_Position = uVP * vec4(vP, 1.0);
+}`, `${FLAT_N}in vec3 vP; flat in vec4 vC; out vec4 o;
+void main() {
+  vec3 c = lit(vC.rgb, facet(vP));
+  if (vC.a > 1.5) c = mix(c, vec3(1.0, 0.8, 0.46) * 1.15, uNight); // lit windows
+  o = vec4(hazed(c, vP * (vC.a > 1.5 ? 0.45 : 1.0)), 1.0);
+}`],
+
+  water: [`uniform mat4 uVP; uniform vec3 uCam; out vec3 vP;
+void main() {
+  vec2 q = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0;
+  vP = vec3(q.x * 2600.0, -uCam.y, q.y * 2600.0);
+  gl_Position = uVP * vec4(vP, 1.0);
+}`, `in vec3 vP; out vec4 o; uniform vec3 uCam, uWater0, uWater1; uniform float uPull;
+void main() {
+  vec3 d = normalize(vP);
+  float dist = length(vP);
+  vec2 w = vP.xz + uCam.xz;
+  float calm = 1.0 / (1.0 + dist * 0.012);
+  float a = noise(w * vec2(0.10, 0.42) + vec2(uTime * 0.25, uTime * 0.1));
+  float b = noise(w * vec2(0.34, 1.3) - vec2(uTime * 0.3, uTime * 0.2));
+  vec3 n = normalize(vec3((a - 0.5) * 0.1 * calm, 1.0, ((b - 0.5) * 0.2 + (a - 0.5) * 0.12) * calm));
+  float fres = pow(1.0 - max(dot(-d, n), 0.0), 3.0);
+  vec3 c = mix(uWater1, uWater0, 0.18 + 0.5 * fres);
+  vec3 r = reflect(d, n);
+  r.y = abs(r.y);
+  c = mix(c, skyTone(r), 0.25 + 0.55 * fres);
+  // Paper-cut wave crests, and the sun's path as broken dashes.
+  float crest = smoothstep(0.8, 0.83, noise(w * vec2(0.055, 0.3) + vec2(uTime * 0.12, 0.0)) * 0.7 + b * 0.3 + 0.06 * uPull);
+  c = mix(c, uWater0 * 1.12, crest * 0.4 * calm);
+  vec2 sd = normalize(uSun.xz), fd = normalize(d.xz);
+  float along = max(dot(sd, fd), 0.0);
+  float path = smoothstep(0.985 - 0.03 * (1.0 - uSun.y), 1.0, along);
+  float dash = smoothstep(0.56, 0.6, noise(vec2(dot(w, vec2(-sd.y, sd.x)) * 0.16, dot(w, sd) * 0.75 - uTime * 0.7)));
+  c += uSunCol * uGlow * path * dash * 0.75;
+  o = vec4(hazed(c, vP), 1.0);
+}`],
+
+  bird: [`layout(location=0) in vec3 aPos; layout(location=1) in vec3 aTop; layout(location=2) in vec3 aUnder; layout(location=3) in vec2 aWing;
+uniform mat4 uVP; uniform mat3 uRot; uniform vec3 uOff; uniform float uSpan; uniform vec4 uFlap; out vec3 vP; flat out vec3 vT; flat out vec3 vU;
+void main() {
+  vec3 p = aPos;
+  if (aWing.x != 0.0) {
+    // Two joints: shoulder, and wrist at 45 % of the wing. uFlap: shoulder, wrist, fold, twist.
+    float far = aWing.y * uSpan, arm = uSpan * 0.45;
+    float inner = min(far, arm), outer = max(far - arm, 0.0);
+    float a = uFlap.x, b = uFlap.x + uFlap.y;
+    vec2 q = vec2(cos(a), sin(a)) * inner + vec2(cos(b), sin(b)) * outer * (1.0 - 0.3 * uFlap.z);
+    float back = uFlap.z * aWing.y * aWing.y * uSpan * 0.42;
+    p = vec3(p.x - back, p.y * cos(a) + q.y + (p.x - 0.1) * uFlap.w * aWing.y, aWing.x * (0.1 + q.x));
+  }
+  vP = uRot * p + uOff;
+  vT = aTop; vU = aUnder;
+  gl_Position = uVP * vec4(vP, 1.0);
+}`, `${FLAT_N}in vec3 vP; flat in vec3 vT; flat in vec3 vU; out vec4 o; uniform float uFade;
+void main() {
+  vec3 col = gl_FrontFacing ? vT : vU;
+  vec3 n = facet(vP);
+  vec3 v = normalize(-vP);
+  float k = smoothstep(-0.45, 0.9, dot(n, uSun));
+  vec3 tint = mix(vec3(1.0), uSky2 + 0.3, 0.28);
+  vec3 c = col * tint * (0.6 + 0.16 * n.y + 0.5 * k);
+  float rim = pow(1.0 - max(dot(n, v), 0.0), 2.6);
+  c += (uSunCol * 0.4 + uSky2 * 0.25) * rim * (0.35 + 0.5 * smoothstep(-0.2, 0.8, dot(-v, uSun)));
+  o = vec4(mix(c, skyTone(-v), uFade), 1.0);
+}`],
+
+  silk: [`layout(location=0) in vec3 aPos; layout(location=1) in vec4 aCol; uniform mat4 uVP; out vec4 vC;
+void main() { vC = aCol; gl_Position = uVP * vec4(aPos, 1.0); }`, `in vec4 vC; out vec4 o; void main() { o = vec4(vC.rgb * vC.a, vC.a); }`],
+
+  dots: [`layout(location=0) in vec4 aPos; layout(location=1) in vec4 aCol; uniform mat4 uVP; uniform float uPx; out vec4 vC;
+void main() { gl_Position = uVP * vec4(aPos.xyz, 1.0); gl_PointSize = clamp(aPos.w * uPx / gl_Position.w, 1.0, 180.0); vC = aCol; }`,
+  `in vec4 vC; out vec4 o; void main() { float r = length(gl_PointCoord - 0.5) * 2.0; float a = (smoothstep(0.34, 0.2, r) * 0.9 + pow(max(1.0 - r, 0.0), 2.4) * 0.55) * vC.a; o = vec4(vC.rgb * a, a * 0.35); }`],
+
+  // Rain, snow and motes wrap round the camera in a box, so a few hundred are enough. No buffers: places come from the vertex number.
+  fall: [`uniform mat4 uVP; uniform vec3 uCamBox, uVel; uniform vec4 uBox; uniform float uCount, uPx; uniform int uKind; out float vA; out float vR;
+void main() {
+  float id = uKind == 0 ? floor(float(gl_VertexID) / 2.0) : float(gl_VertexID);
+  vec3 s = vec3(hash1(id + 0.5), hash1(id * 1.7 + 3.1), hash1(id * 2.3 + 7.7));
+  float z = 0.6 + 0.8 * hash1(id + 11.0);
+  vec3 move = uVel * z * uBox.w;
+  if (uKind > 0) move += vec3(sin(uTime * 0.7 + id), 0.4 * sin(uTime * 0.5 + id * 2.0), cos(uTime * 0.6 + id * 1.3)) * 0.8;
+  vec3 p = (fract(s + (move - uCamBox) / uBox.xyz) - 0.5) * uBox.xyz;
+  float dist = length(p);
+  vA = smoothstep(uBox.x * 0.5, uBox.x * 0.32, dist) * smoothstep(0.8, 3.0, dist);
+  vR = hash1(id + 21.0);
+  if (uKind == 0 && (gl_VertexID & 1) == 1) { p += uVel * z * 0.035; vA *= 0.1; }
+  gl_Position = uVP * vec4(p, 1.0);
+  gl_PointSize = clamp((uKind == 1 ? 0.11 : 0.16) * (0.5 + vR) * uPx / gl_Position.w, 1.5, 40.0);
+}`, `in float vA; in float vR; out vec4 o; uniform vec4 uCol; uniform int uKind;
+void main() {
+  float a = uCol.a * vA;
+  if (uKind > 0) {
+    float r = length(gl_PointCoord - 0.5) * 2.0;
+    a *= uKind == 1 ? smoothstep(1.0, 0.7, r) : pow(max(1.0 - r, 0.0), 1.6) * (0.35 + 0.65 * sin(uTime * (0.8 + vR * 1.5) + vR * 50.0) * 0.5 + 0.3);
+  }
+  a = max(a, 0.0);
+  o = vec4(uCol.rgb * a, a);
+}`],
+};
+
+// ---- small meshes for what grows and stands on the land: [x y z, r g b, mode] --------------------------
+// mode 0: colour × the place's tint, and it sways. 1: its own colour. 2: a window, lit at night.
+function propMeshes() {
+  const make = (fn) => {
+    const v = [];
+    const tri = (a, b, c, col, m = 0) => { for (const p of [a, b, c]) v.push(...p, ...col, m); };
+    const cone = (y0, y1, r0, r1, sides, col, m = 0, twist = 0) => {
+      for (let k = 0; k < sides; k++) {
+        const a = (k / sides) * TAU + twist;
+        const b = ((k + 1) / sides) * TAU + twist;
+        const p = [Math.cos(a) * r0, y0, Math.sin(a) * r0];
+        const q = [Math.cos(b) * r0, y0, Math.sin(b) * r0];
+        const r = [Math.cos(a) * r1, y1, Math.sin(a) * r1];
+        const s = [Math.cos(b) * r1, y1, Math.sin(b) * r1];
+        tri(p, r, q, col, m);
+        if (r1 > 0.001) tri(q, r, s, col, m);
+      }
+    };
+    const blob = (cx, cy, cz, r, squash, col, m = 0, seed = 0) => {
+      const R = 6;
+      const lat = [-1, -0.45, 0.35, 1];
+      const at = (i, k) => {
+        const y = lat[i];
+        const w = Math.sqrt(Math.max(0, 1 - y * y)) * r * (0.88 + 0.24 * hash(i * 7 + (k % R), seed));
+        const a = ((k % R) + (i % 2) * 0.5) / R * TAU;
+        return [cx + Math.cos(a) * w, cy + y * r * squash, cz + Math.sin(a) * w];
+      };
+      for (let i = 0; i < 3; i++) for (let k = 0; k < R; k++) { tri(at(i, k), at(i + 1, k), at(i, k + 1), col, m); tri(at(i, k + 1), at(i + 1, k), at(i + 1, k + 1), col, m); }
+    };
+    const box = (x0, x1, y0, y1, z0, z1, col, m = 1) => {
+      const p = (i) => [i & 1 ? x1 : x0, i & 2 ? y1 : y0, i & 4 ? z1 : z0];
+      for (const [a, b, c, d] of [[0, 1, 3, 2], [4, 6, 7, 5], [0, 2, 6, 4], [1, 5, 7, 3], [2, 3, 7, 6]]) { tri(p(a), p(b), p(c), col, m); tri(p(a), p(c), p(d), col, m); }
+    };
+    fn({ tri, cone, blob, box });
+    return new Float32Array(v);
+  };
+  const W = [1, 1, 1];
+  return {
+    pine: make(({ cone }) => {
+      cone(0, 0.2, 0.035, 0.03, 4, [0.32, 0.26, 0.24], 1);
+      cone(0.12, 0.52, 0.24, 0.05, 7, [0.86, 0.86, 0.86]);
+      cone(0.36, 0.76, 0.18, 0.035, 7, W, 0, 0.4);
+      cone(0.6, 1.02, 0.12, 0, 6, [1.14, 1.14, 1.14], 0, 0.9);
+    }),
+    snowpine: make(({ cone }) => {
+      cone(0, 0.2, 0.035, 0.03, 4, [0.3, 0.28, 0.34], 1);
+      cone(0.12, 0.5, 0.24, 0.05, 7, W);
+      cone(0.3, 0.52, 0.17, 0.05, 7, [0.93, 0.95, 1], 1, 0.2);
+      cone(0.42, 0.78, 0.17, 0.03, 7, W, 0, 0.4);
+      cone(0.62, 1.02, 0.11, 0, 6, [0.95, 0.97, 1], 1, 0.9);
+    }),
+    tree: make(({ cone, blob }) => {
+      cone(0, 0.45, 0.05, 0.035, 5, [0.36, 0.29, 0.24], 1);
+      blob(0, 0.66, 0, 0.32, 0.86, W, 0, 1);
+      blob(0.2, 0.52, 0.1, 0.21, 0.85, [0.88, 0.88, 0.88], 0, 2);
+      blob(-0.19, 0.55, -0.08, 0.22, 0.85, [1.1, 1.1, 1.1], 0, 3);
+    }),
+    rock: make(({ blob }) => { blob(0, 0.2, 0, 0.5, 0.75, W, 1.0 * 0, 5); blob(0.3, 0.1, 0.25, 0.28, 0.7, [0.9, 0.9, 0.9], 0, 6); }),
+    tuft: make(({ tri }) => {
+      for (let k = 0; k < 7; k++) {
+        const a = k * 2.4;
+        const r = 0.1 + 0.05 * (k % 3);
+        const t = 0.7 + 0.3 * hash(k, 9);
+        tri([Math.cos(a) * r - 0.05, 0, Math.sin(a) * r], [Math.cos(a) * r * 2.6, t, Math.sin(a) * r * 2.6], [Math.cos(a) * r + 0.05, 0, Math.sin(a) * r + 0.03], k % 2 ? W : [0.86, 0.86, 0.86]);
+      }
+    }),
+    sheep: make(({ blob, box }) => {
+      blob(0, 0.62, 0, 0.5, 0.72, [0.98, 0.96, 0.9], 1, 4);
+      box(0.42, 0.72, 0.62, 0.9, -0.12, 0.12, [0.16, 0.15, 0.17]);
+      for (const [x, z] of [[0.25, 0.16], [0.25, -0.16], [-0.25, 0.16], [-0.25, -0.16]]) box(x - 0.05, x + 0.05, 0, 0.4, z - 0.05, z + 0.05, [0.16, 0.15, 0.17]);
+    }),
+    house: make(({ tri, box }) => {
+      box(-0.6, 0.6, 0, 0.6, -0.4, 0.4, [0.86, 0.84, 0.8]);
+      const roof = [0.3, 0.32, 0.4];
+      const [a, b, c, d, e, f] = [[-0.68, 0.56, -0.48], [0.68, 0.56, -0.48], [-0.68, 0.56, 0.48], [0.68, 0.56, 0.48], [-0.62, 1, 0], [0.62, 1, 0]];
+      tri(a, e, b, roof, 1); tri(b, e, f, roof, 1); tri(c, d, e, roof, 1); tri(d, f, e, roof, 1); tri(a, c, e, [0.86, 0.84, 0.8], 1); tri(b, f, d, [0.86, 0.84, 0.8], 1);
+      box(0.3, 0.46, 0.7, 1.16, -0.1, 0.06, [0.5, 0.47, 0.46]);
+      for (const z of [-0.41, 0.41]) for (const x of [-0.36, 0.02, 0.36]) box(x - 0.09, x + 0.09, 0.2, 0.44, z - 0.01, z + 0.01, [0.3, 0.36, 0.45], 2);
+      for (const x of [-0.61, 0.61]) box(x - 0.01, x + 0.01, 0.2, 0.44, -0.1, 0.1, [0.3, 0.36, 0.45], 2);
+    }),
+  };
+}
+const HOUSE = [1, 1, 1];
+
+// ---- land, in strips ahead of the bird -----------------------------------------------------------------
+const CHUNK = 96;
+const CELLS = 12;
+const ACROSS = (() => {
+  const d = [0];
+  let step = 5;
+  while (d[d.length - 1] < 700) {
+    const x = d[d.length - 1];
+    if (x > 115) step *= 1.2;
+    d.push(x + step);
+  }
+  return [...d.slice(1).reverse().map((x) => -x), ...d];
+})();
+
+function landColour(key, x, d, h, slope) {
+  const P = PLACES[key].rgb;
+  const grain = 0.94 + 0.12 * hash(Math.round(x * 3.7) + Math.round(d * 11.3), 7);
+  let g = mix3(P.ground, P.ground2, smooth(0.3, 0.7, n2(x / 55, d / 55, 81)));
+  let steep = smooth(0.75, 1.15, slope);
+  if (key === 'valley') {
+    // Fields with different crops, a patchwork on the lower slopes.
+    const i = Math.floor(x / 52 + 0.35 * Math.sin(d / 60));
+    const j = Math.floor(d / 40 + 0.3 * Math.sin(x / 75));
+    const pick = hash(i * 13 + j * 57, 82);
+    if (Math.abs(d) < 330) g = pick < 0.3 ? P.ground : pick < 0.52 ? P.ground2 : pick < 0.68 ? mix3(P.ground, [0.92, 0.8, 0.45], 0.55) : pick < 0.8 ? mix3(P.ground, [0.2, 0.42, 0.28], 0.45) : mix3(P.ground2, P.ground, 0.6);
+  } else if (key === 'tops') {
+    steep = smooth(1.05, 1.5, slope);
+    if (h < 26) g = mix3(g, [0.72, 0.78, 0.92], 0.35 * n2(x / 30, d / 30, 83));
+  } else if (key === 'edge') steep = smooth(0.6, 0.95, slope);
+  else if (key === 'sea') { steep = smooth(0.6, 1, slope); if (h < 13) steep = 1; }
+  const c = mix3(g, P.rock, steep);
+  return c.map((v) => v * grain);
+}
+
+/** What stands on the land in each place: [mesh, tries per strip, nearest and farthest |d|, size range, test(h, slope, d), tint] */
+const GROWS = {
+  sea: [['tuft', 46, 46, 130, 1.1, 2.4, (h, s) => h > 24 && s < 0.6], ['rock', 14, 40, 110, 1, 4, (h, s) => h > 22 && s < 0.8, 'rock']],
+  pines: [['pine', 230, 13, 250, 8, 19, (h, s) => s < 1.2], ['tuft', 40, 5, 34, 0.8, 1.8, () => true], ['rock', 14, 8, 60, 0.8, 3, () => true, 'rock']],
+  valley: [['tree', 42, 17, 330, 5, 12, (h, s) => s < 0.9], ['sheep', 26, 9, 95, 0.95, 1.35, (h, s) => s < 0.35], ['tuft', 34, 4, 28, 0.6, 1.2, () => true], ['house', 1.2, 60, 200, 6, 8, (h, s) => s < 0.25]],
+  tops: [['snowpine', 44, 14, 120, 6, 13, (h, s) => h < 46 && s < 0.9], ['rock', 26, 8, 120, 1, 5, (h, s) => s < 1.2, 'rock']],
+  edge: [['tuft', 130, 4, 70, 0.7, 1.7, (h, s) => s < 0.7], ['rock', 46, 9, 110, 1, 5, (h, s) => s < 0.8, 'rock'], ['tree', 6, 22, 140, 4, 7, (h, s) => s < 0.4]],
+  lake: [['pine', 90, 60, 280, 8, 16, (h, s) => h > 3 && s < 1.2], ['house', 13, 62, 175, 6.5, 9.5, (h, s) => h > 2.6 && h < 15 && s < 0.45], ['tuft', 30, 55, 130, 1.2, 2.4, (h) => h > 0.4 && h < 3]],
+};
+
+// ---- camera views ----------------------------------------------------------------------------------------
+// az: 0 looks across from the right, 90 follows from behind, negative is ahead looking back. aim: metres ahead, up.
+export const SHOTS = {
+  side: { az: 8, up: 5, dist: 15.5, aim: [4.2, 0.6], fov: 45 },
+  rear: { az: 50, up: 10, dist: 17, aim: [9, 0.4], fov: 48, follow: 0.4 },
+  chase: { az: 86, up: 13, dist: 13.5, aim: [13, 0.6], fov: 56, follow: 0.5 },
+  high: { az: 52, up: 19, dist: 21, aim: [11, 0.8], fov: 52, follow: 0.4 },
+  front: { az: -50, up: 5, dist: 14, aim: [-2.5, 0.8], fov: 46 },
+  low: { az: 24, up: -12, dist: 13, aim: [5, 3.2], fov: 62 },
+  portrait: { az: -28, up: 9, dist: 7.4, aim: [0.2, 0.1], fov: 42, follow: 1 },
+  wide: { az: 16, up: 9, dist: 42, aim: [8, 3], fov: 40 },
+};
+const SWEEP = 9; // s for the camera to travel between views
+
+/** When each view starts: every place opens with its own, and a long stay changes about every 5 minutes. */
+export function shotPlan(trip) {
+  const out = [];
+  trip.route.forEach((key, i) => {
+    const n = Math.max(1, Math.round(trip.each / 300));
+    for (let k = 0; k < n; k++) out.push({ t: i * trip.each + (k * trip.each) / n, shot: PLACES[key].shots[k % PLACES[key].shots.length] });
+  });
+  return out;
+}
+
+export class FlightScene {
+  /** Throws if WebGL2 is missing. opts: { bird (key), flock (birds already with you) } */
+  constructor(canvas, plan, { bird = 'owl', flock = 0 } = {}) {
+    this.canvas = canvas;
+    const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance' });
+    if (!gl) throw new Error('WebGL2 is not available');
+    this.gl = gl;
+    this.plan = plan;
+    this.trip = journey(plan.total);
+    this.shots = shotPlan(this.trip);
+    this.wave = arcWave(plan);
+    this.kind = BIRDS[bird] ? bird : 'owl';
+    this.prog = Object.fromEntries(Object.entries(SRC).map(([k, [v, f]]) => [k, this._program(v, f)]));
+    this.empty = gl.createVertexArray();
+    this.props = Object.fromEntries(Object.entries(propMeshes()).map(([k, d]) => [k, { buf: this._buffer(d), count: d.length / 7 }]));
+    this.birds = {};
+    this.chunks = new Map();
+    this.clock = 0;
+    this.pull = 0;
+    this.flight = { h: 0, v: 0 };
+    this.lead = this._flyer(this.kind, 0);
+    const others = BIRD_KEYS.filter((k) => k !== this.kind);
+    this.company = others.map((k, i) => ({ ...this._flyer(k, i + 1), born: i < flock ? -99 : null }));
+    this.trail = [];
+    this.sparks = [];
+    this.anchor = null;
+    this.orbit = 0;
+    this.scale = Math.min(1.75, window.devicePixelRatio || 1);
+    this.slow = 0;
+    this.silk = this._stream([[0, 3], [1, 4]], 7, 24000);
+    this.dots = this._stream([[0, 4], [1, 4]], 8, 400);
+    gl.enable(gl.DEPTH_TEST);
+    gl.disable(gl.CULL_FACE);
+  }
+
+  // ---- GL plumbing ---------------------------------------------------------------------------------------
+  _program(vs, fs) {
+    const gl = this.gl;
+    const p = gl.createProgram();
+    for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, HEAD + src);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(gl.getShaderInfoLog(s));
+      gl.attachShader(p, s);
+    }
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(gl.getProgramInfoLog(p));
+    const u = {};
+    const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS) || 0;
+    for (let i = 0; i < n; i++) { const { name } = gl.getActiveUniform(p, i); u[name] = gl.getUniformLocation(p, name); }
+    return { p, u };
+  }
+  _buffer(data, usage = this.gl.STATIC_DRAW) {
+    const gl = this.gl;
+    const b = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, b);
+    gl.bufferData(gl.ARRAY_BUFFER, data, usage);
+    return b;
+  }
+  /** Vertex array from [location, size] pairs over one interleaved buffer. */
+  _layout(parts, floats, divisor = 0) {
+    const gl = this.gl;
+    let at = 0;
+    for (const [loc, size] of parts) {
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc, size, gl.FLOAT, false, floats * 4, at * 4);
+      gl.vertexAttribDivisor(loc, divisor);
+      at += size;
+    }
+  }
+  _stream(parts, floats, verts) {
+    const gl = this.gl;
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    const data = new Float32Array(floats * verts);
+    const buf = this._buffer(data, gl.DYNAMIC_DRAW);
+    this._layout(parts, floats);
+    gl.bindVertexArray(null);
+    return { vao, buf, data, floats, n: 0 };
+  }
+  _use(name) {
+    const gl = this.gl;
+    const { p, u } = this.prog[name];
+    gl.useProgram(p);
+    const m = this.mood;
+    const set3 = (k, v) => u[k] && gl.uniform3fv(u[k], v);
+    const set1 = (k, v) => u[k] && gl.uniform1f(u[k], v);
+    set3('uSky0', m.sky[0]); set3('uSky1', m.sky[1]); set3('uSky2', m.sky[2]);
+    set3('uSun', this.sun); set3('uSunCol', m.sunCol); set3('uLight', m.light); set3('uShade', m.shade);
+    set1('uHaze', m.haze); set1('uTime', this.clock); set1('uNight', m.night); set1('uGlow', this.glow); set1('uPull', Math.min(1.6, this.pull));
+    if (u.uVP) gl.uniformMatrix4fv(u.uVP, false, this.vp);
+    return u;
+  }
+
+  // ---- building the world ----------------------------------------------------------------------------------
+  _chunk(c) {
+    const { gl, trip } = this;
+    const x0 = c * CHUNK;
+    const R = ACROSS.length;
+    const H = new Float32Array((CELLS + 1) * R);
+    const step = CHUNK / CELLS;
+    const zs = Array.from({ length: CELLS + 1 }, (_, i) => pathZ(x0 + i * step));
+    for (let i = 0; i <= CELLS; i++) for (let j = 0; j < R; j++) H[i * R + j] = ground(trip, x0 + i * step, zs[i] + ACROSS[j]);
+    const V = new Float32Array((CELLS + 1) * R * 6);
+    for (let i = 0; i <= CELLS; i++) {
+      const { keyA, keyB, f } = trip.at((x0 + i * step) / SPEED);
+      for (let j = 0; j < R; j++) {
+        const h = H[i * R + j];
+        const [l, r] = [Math.max(0, j - 1), Math.min(R - 1, j + 1)];
+        const [n, m] = [Math.max(0, i - 1), Math.min(CELLS, i + 1)];
+        const slope = Math.hypot((H[i * R + r] - H[i * R + l]) / (ACROSS[r] - ACROSS[l]), (H[m * R + j] - H[n * R + j]) / ((m - n) * step));
+        const x = x0 + i * step;
+        let col = f < 1 ? landColour(keyA, x, ACROSS[j], h, slope) : [0, 0, 0];
+        if (f > 0) col = mix3(col, landColour(keyB, x, ACROSS[j], h, slope), f);
+        V.set([i * step, h, zs[i] + ACROSS[j], ...col], (i * R + j) * 6);
+      }
+    }
+    if (!this.landIndex) {
+      const idx = [];
+      for (let i = 0; i < CELLS; i++) {
+        for (let j = 0; j < R - 1; j++) {
+          const [a, b, d, e] = [i * R + j, (i + 1) * R + j, i * R + j + 1, (i + 1) * R + j + 1];
+          if ((i + j) % 2) idx.push(a, d, b, b, d, e); else idx.push(a, d, e, a, e, b); // alternate diagonals so facets don't line up
+        }
+      }
+      this.landIndex = gl.createBuffer();
+      this.landCount = idx.length;
+      gl.bindVertexArray(null);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.landIndex);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
+    }
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    const buf = this._buffer(V);
+    this._layout([[0, 3], [1, 3]], 6);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.landIndex);
+    gl.bindVertexArray(null);
+
+    // Trees, sheep, houses: where they stand depends only on the world, so they are the same every time.
+    const lists = {};
+    let seed = c * 1000 + 1;
+    const rnd = () => hash(seed++, 5);
+    const { keyA, keyB, f } = trip.at((x0 + CHUNK / 2) / SPEED);
+    for (const [key, share] of [[keyA, 1 - f], [keyB, f]]) {
+      if (share < 0.02) continue;
+      for (const [mesh, tries, near, far, small, big, ok, tint = 'tree'] of GROWS[key]) {
+        const count = Math.floor(tries * share + rnd());
+        for (let k = 0; k < count; k++) {
+          const x = x0 + rnd() * CHUNK;
+          const d = (near + (far - near) * rnd() ** 1.5) * (rnd() < 0.5 ? -1 : 1);
+          const [s, rot, shade] = [lerp(small, big, rnd() ** 1.6), rnd() * TAU, 0.86 + 0.28 * rnd()];
+          const z = pathZ(x) + d;
+          const y = ground(trip, x, z);
+          if (y < 0.3) continue;
+          const slope = Math.hypot(ground(trip, x + 3, z) - y, ground(trip, x, z + 3) - y) / 3;
+          if (!ok(y, slope, d)) continue;
+          const col = mesh === 'house' ? HOUSE : PLACES[key].rgb[tint].map((v) => v * shade);
+          (lists[mesh] ??= []).push(x - x0, y - (mesh === 'sheep' ? 0 : s * 0.05), z, s, ...col, rot);
+        }
+      }
+    }
+    const props = Object.entries(lists).map(([mesh, data]) => {
+      const pv = gl.createVertexArray();
+      gl.bindVertexArray(pv);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.props[mesh].buf);
+      this._layout([[0, 3], [1, 4]], 7);
+      const ib = this._buffer(new Float32Array(data));
+      this._layout([[2, 4], [3, 4]], 8, 1);
+      gl.bindVertexArray(null);
+      return { vao: pv, buf: ib, count: this.props[mesh].count, n: data.length / 8, small: ['tuft', 'rock', 'sheep'].includes(mesh) };
+    });
+    return { c, vao, buf, props };
+  }
+  _drop(ch) {
+    const { gl } = this;
+    gl.deleteVertexArray(ch.vao);
+    gl.deleteBuffer(ch.buf);
+    for (const p of ch.props) { gl.deleteVertexArray(p.vao); gl.deleteBuffer(p.buf); }
+    this.chunks.delete(ch.c);
+  }
+  /** Keep strips from behind the camera to the haze. Builds one a frame, or all of them after a jump. */
+  _world(x) {
+    const from = Math.floor((x - 420) / CHUNK);
+    const to = Math.floor((x + 900) / CHUNK);
+    for (const ch of [...this.chunks.values()]) if (ch.c < from - 1 || ch.c > to + 1) this._drop(ch);
+    const missing = [];
+    for (let c = from; c <= to; c++) if (!this.chunks.has(c)) missing.push(c);
+    const here = x / CHUNK;
+    missing.sort((a, b) => Math.abs(a - here) - Math.abs(b - here));
+    const many = missing.length > 4;
+    for (const c of many ? missing : missing.slice(0, 1)) this.chunks.set(c, this._chunk(c));
+  }
+
+  // ---- birds -------------------------------------------------------------------------------------------------
+  _flyer(kind, seed) {
+    return { kind, seed, phase: seed * 1.7, deep: 0, mesh: null };
+  }
+  _mesh(kind) {
+    return (this.birds[kind] ??= (() => {
+      const { gl } = this;
+      const m = birdMesh(kind);
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      const buf = this._buffer(m.data);
+      this._layout([[0, 3], [1, 3], [2, 3], [3, 2]], 11);
+      gl.bindVertexArray(null);
+      return { vao, buf, count: m.count };
+    })());
+  }
+  /** pull: how hard this bird is working (0 glides). pos relative to the camera. */
+  _bird(u, f, pull, pos, { pitch = 0, roll = 0, yaw = 0, size = 1, fade = 0 }, dt) {
+    const { gl } = this;
+    const b = BIRDS[f.kind];
+    f.deep += (Math.min(1.25, pull) - f.deep) * ease(dt, 0.16);
+    f.phase += dt * TAU * b.beat * (0.35 + 1.5 * Math.min(1.8, pull));
+    const flap = clamp(f.deep * 1.15);
+    const sin = Math.sin(f.phase);
+    const late = Math.sin(f.phase - 1.05);
+    const glide = 0.1 + 0.025 * Math.sin(this.clock * 1.3 + f.seed);
+    const shoulder = lerp(glide, 0.16 + 0.78 * sin, flap);
+    const wrist = lerp(-0.1 + 0.02 * Math.sin(this.clock * 2.1 + f.seed), 0.62 * late - 0.1, flap);
+    const fold = lerp(0.06, 0.12 + 0.55 * Math.max(0, Math.cos(f.phase)), flap); // tuck the hand on the way up
+    const twist = lerp(0, -0.32 * Math.cos(f.phase), flap);
+    const s = b.size * size;
+    const [cp, sp, cr, sr, cy, sy] = [Math.cos(pitch), Math.sin(pitch), Math.cos(roll), Math.sin(roll), Math.cos(yaw), Math.sin(yaw)];
+    // columns: where the bird's forward, up and right point
+    const F = [cp * cy, sp, cp * sy];
+    const R0 = [-sy, 0, cy];
+    const U0 = [R0[1] * F[2] - R0[2] * F[1], R0[2] * F[0] - R0[0] * F[2], R0[0] * F[1] - R0[1] * F[0]].map((v) => v);
+    const U = U0.map((v, i) => v * cr - R0[i] * sr);
+    const R = R0.map((v, i) => v * cr + U0[i] * sr);
+    gl.uniformMatrix3fv(u.uRot, false, [...F, ...U, ...R].map((v) => v * s));
+    gl.uniform3f(u.uOff, pos[0], pos[1] - lerp(0, 0.12 * sin, flap) * s, pos[2]);
+    gl.uniform1f(u.uSpan, b.span);
+    gl.uniform4f(u.uFlap, shoulder, wrist, fold, twist);
+    gl.uniform1f(u.uFade, fade);
+    const m = this._mesh(f.kind);
+    gl.bindVertexArray(m.vao);
+    gl.drawArrays(gl.TRIANGLES, 0, m.count);
+  }
+
+  /** Fly as another bird (the picker). */
+  setBird(kind) {
+    if (this.kind === kind) return;
+    this.kind = kind;
+    this.lead = this._flyer(kind, 0);
+    this.trail.length = 0;
+  }
+
+  /** Another bird joins you. Returns its key, or null when all are here. */
+  join() {
+    const next = this.company.find((b) => b.born == null);
+    if (!next) return null;
+    next.born = this.clock;
+    return next.kind;
+  }
+  get flock() {
+    return this.company.filter((b) => b.born != null).length;
+  }
+
+  resize() {
+    const w = this.canvas.clientWidth || 640;
+    const h = this.canvas.clientHeight || 320;
+    const W = Math.max(2, Math.round(w * this.scale));
+    const H = Math.max(2, Math.round(h * this.scale));
+    if (this.canvas.width !== W || this.canvas.height !== H) { this.canvas.width = W; this.canvas.height = H; }
+  }
+
+  // ---- camera -------------------------------------------------------------------------------------------------
+  _shotAt(el, calm) {
+    let k = this.shots.length - 1;
+    while (k > 0 && this.shots[k].t - SWEEP / 2 > el) k--;
+    const to = SHOTS[this.shots[k].shot];
+    const from = k ? SHOTS[this.shots[k - 1].shot] : to;
+    const x = clamp((el - (this.shots[k].t - SWEEP / 2)) / SWEEP);
+    const t = x * x * x * (x * (6 * x - 15) + 10);
+    const between = (a, b, q) => ({ az: lerp(a.az, b.az, q), up: lerp(a.up, b.up, q), dist: lerp(a.dist, b.dist, q), aim: [lerp(a.aim[0], b.aim[0], q), lerp(a.aim[1], b.aim[1], q)], fov: lerp(a.fov, b.fov, q), follow: lerp(a.follow || 0, b.follow || 0, q) });
+    return between(between(from, to, t), SHOTS.wide, calm);
+  }
+
+  /**
+   * One frame. el: session time (s), which also places the bird in the world. dt: real seconds since the last frame.
+   * force: live kg. frozen: session paused, so the bird hovers and the camera circles. calm: 0–1 towards the wide view (long rests).
+   * shot overrides the camera (previews).
+   */
+  render({ el, dt, force, target, frozen = false, calm = 0, shot = null }) {
+    const { gl, trip } = this;
+    if (gl.isContextLost()) return;
+    dt = clamp(dt, 0, 0.25);
+    this.clock += dt;
+    this.resize();
+    // Readings come about 6 times a second: ease between them quickly enough to feel live.
+    this.pull += (Math.max(0, force || 0) / target - this.pull) * ease(dt, 0.09);
+    const pull = Math.min(2, this.pull);
+    const over = smooth(1.15, 1.7, this.pull);
+    this.flight = frozen ? { h: this.flight.h + (0.35 - this.flight.h) * ease(dt, 1.2), v: 0 } : arcFlight(this.flight, force, target, this.plan.protocol, dt);
+    // Mostly the smooth climb, plus a little that answers the scale at once.
+    const height = Math.max(-0.08, this.flight.h + 0.12 * (Math.min(1.7, pull) - this.flight.h));
+    this.height = height;
+    this.calm = (this.calm ?? calm) + (calm - (this.calm ?? calm)) * ease(dt, 2.2);
+
+    const m = (this.mood = trip.mood(el));
+    const az = (m.sun[0] * Math.PI) / 180;
+    const alt = (m.sun[1] * Math.PI) / 180;
+    this.sun = [Math.cos(alt) * Math.cos(az), Math.sin(alt), -Math.cos(alt) * Math.sin(az)];
+    this.glow = clamp(1 - 0.72 * m.rain) * (0.85 + 0.22 * Math.min(1.5, pull));
+
+    // The bird.
+    const px = el * SPEED;
+    this._world(px);
+    this.surge = (this.surge || 0) + ((frozen ? 0 : 2.6 * (Math.min(1.6, pull) - 0.35)) - (this.surge || 0)) * ease(dt, 0.55);
+    const wob = (k, q) => Math.sin(this.clock * k + q);
+    const bx = px + this.surge;
+    const by = pathFloor(trip, px) + height * CLIMB + 0.16 * wob(0.9, 0) + over * 0.16 * wob(19, 1);
+    const bend = pathZ(px + 14) - 2 * pathZ(px) + pathZ(px - 14);
+    const bz = pathZ(px) + 0.5 * wob(0.37, 2);
+    const yaw = Math.atan2(pathZ(px + 9) - pathZ(px - 9), 18);
+    const wantPitch = frozen ? 0.12 : clamp(Math.atan2(this.flight.v * CLIMB, SPEED) * 1.35 + 0.1 * Math.min(1.4, pull) - 0.05, -0.55, 0.6);
+    this.pitch = (this.pitch ?? 0) + (wantPitch - (this.pitch ?? 0)) * ease(dt, 0.22);
+    const roll = clamp(bend * 0.13, -0.6, 0.6) + 0.05 * wob(0.7, 1) + over * 0.05 * wob(23, 0);
+
+    // The camera hangs near the bird but follows its climb only in part, so rising looks like rising.
+    const base = pathFloor(trip, px);
+    const S = shot ? SHOTS[shot] : this._shotAt(el, smooth(0, 1, this.calm));
+    const goal = [px + this.surge * (S.follow || 0), lerp(base + CLIMB * (0.2 + 0.66 * height), by, S.follow || 0), pathZ(px)];
+    if (!this.anchor || Math.abs(goal[0] - this.anchor[0]) > 60) this.anchor = goal;
+    this.anchor = [goal[0], this.anchor[1] + (goal[1] - this.anchor[1]) * ease(dt, 0.5), this.anchor[2] + (goal[2] - this.anchor[2]) * ease(dt, 0.4)];
+    const aspect = this.canvas.width / this.canvas.height;
+    const tall = aspect < 1 ? 1.25 : 1;
+    this.orbit = frozen ? this.orbit + dt * 5 : this.orbit * Math.exp(-dt / 1.6);
+    if (this.orbit > 180) this.orbit -= 360;
+    const a = ((S.az + 5 * Math.sin(this.clock * 0.07) + this.orbit) * Math.PI) / 180 - yaw;
+    const e = ((S.up + 2 * Math.sin(this.clock * 0.053 + 1)) * Math.PI) / 180;
+    const [fx, fz] = [Math.cos(yaw), Math.sin(yaw)];
+    const aimF = S.aim[0] * (this.orbit ? Math.cos((this.orbit * Math.PI) / 180) : 1) * (aspect < 1 ? 0.35 : 1);
+    const aim = [this.anchor[0] + fx * aimF, this.anchor[1] + S.aim[1], this.anchor[2] + fz * aimF];
+    const dist = S.dist * tall;
+    const cam = [this.anchor[0] - Math.sin(a) * Math.cos(e) * dist, this.anchor[1] + Math.sin(e) * dist, this.anchor[2] + Math.cos(a) * Math.cos(e) * dist];
+    cam[1] = Math.max(cam[1], Math.max(0, ground(trip, cam[0], cam[2]), ground(trip, cam[0] + 5, cam[2])) + 2.2);
+    this.cam = cam;
+    this._view(cam, aim, S.fov * (1 + 0.05 * Math.min(1.5, pull)) * (aspect < 1 ? 1.2 : 1), aspect);
+    this.bird = [bx, by, bz];
+
+    // Where the bird has been, for the silk and for the birds behind.
+    const tr = this.trail;
+    if (tr.length && (tr[tr.length - 1].el > el + 0.01 || el - tr[tr.length - 1].el > 3)) tr.length = 0;
+    if (!tr.length || el > tr[tr.length - 1].el) tr.push({ el, x: bx, y: by, z: bz, pull, h: height, roll, pitch: this.pitch, yaw });
+    while (tr.length > 2 && tr[0].el < el - 7) tr.shift();
+
+    // Draw: land and water, birds, sky behind them, then everything see-through.
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    gl.disable(gl.BLEND);
+    gl.depthMask(true);
+    let u = this._use('bird');
+    const rel = (p) => [p[0] - cam[0], p[1] - cam[1], p[2] - cam[2]];
+    this._bird(u, this.lead, frozen ? 0.42 : pull, rel(this.bird), { pitch: this.pitch, roll, yaw, size: 2.05 }, dt);
+    this._company(u, el, rel, dt, frozen);
+    u = this._use('land');
+    for (const ch of this.chunks.values()) {
+      if (!this._seen(ch.c)) continue;
+      gl.uniform3f(u.uOff, ch.c * CHUNK - cam[0], -cam[1], -cam[2]);
+      gl.bindVertexArray(ch.vao);
+      gl.drawElements(gl.TRIANGLES, this.landCount, gl.UNSIGNED_SHORT, 0);
+    }
+    u = this._use('prop');
+    const wind = m.wind * 0.05 + 0.1 * Math.min(1.7, pull) + over * 0.08;
+    gl.uniform2f(u.uSway, wind, 0.02 + wind * 0.35);
+    for (const ch of this.chunks.values()) {
+      if (!this._seen(ch.c)) continue;
+      gl.uniform3f(u.uOff, ch.c * CHUNK - cam[0], -cam[1], -cam[2]);
+      const far = ch.c * CHUNK - cam[0] > 260; // too small to see from here
+      for (const p of ch.props) if (!far || !p.small) { gl.bindVertexArray(p.vao); gl.drawArraysInstanced(gl.TRIANGLES, 0, p.count, p.n); }
+    }
+    gl.bindVertexArray(this.empty);
+    u = this._use('water');
+    gl.uniform3fv(u.uCam, cam);
+    gl.uniform3fv(u.uWater0, m.water[0]);
+    gl.uniform3fv(u.uWater1, m.water[1]);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.depthFunc(gl.LEQUAL);
+    u = this._use('sky');
+    gl.uniformMatrix4fv(u.uInv, false, this.inv);
+    gl.uniform1f(u.uClouds, m.clouds);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false);
+    this._silk(el, m, over, frozen);
+    this._lights(el, m, frozen, dt);
+    this._weather(m, pull, over, dt);
+    gl.depthMask(true);
+    gl.depthFunc(gl.LESS);
+    gl.bindVertexArray(null);
+    this._pace(dt);
+  }
+
+  /** Drop the resolution a step if the phone can't keep up. */
+  _pace(dt) {
+    if (document.visibilityState !== 'visible' || dt >= 0.25) return;
+    this.slow += (dt > 0.027 ? 1 : -0.5) * dt;
+    this.slow = Math.max(0, this.slow);
+    if (this.slow > 2.5 && this.scale > 0.8) { this.scale = Math.max(0.75, this.scale * 0.82); this.slow = 0; }
+  }
+
+  _view(cam, aim, fov, aspect) {
+    const norm = (v) => { const l = Math.hypot(...v); return v.map((x) => x / l); };
+    const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    const f = norm(aim.map((v, i) => v - cam[i]));
+    const r = norm(cross(f, [0, 1, 0]));
+    const up = cross(r, f);
+    const t = Math.tan((fov * Math.PI) / 360);
+    const [n, far] = [0.4, 3000];
+    const [sx, sy, A, B] = [1 / (t * aspect), 1 / t, -(far + n) / (far - n), (-2 * far * n) / (far - n)];
+    // projection × rotation (the camera is the origin, so big distances keep their precision)
+    this.vp = new Float32Array([sx * r[0], sy * up[0], -A * f[0], f[0], sx * r[1], sy * up[1], -A * f[1], f[1], sx * r[2], sy * up[2], -A * f[2], f[2], 0, 0, B, 0]);
+    // screen corner → direction
+    this.inv = new Float32Array([r[0] / sx, r[1] / sx, r[2] / sx, 0, up[0] / sy, up[1] / sy, up[2] / sy, 0, 0, 0, 0, 0, f[0], f[1], f[2], 1]);
+    Object.assign(this, { fwd: f, right: r, px: (this.canvas.height * sy) / 2, spread: Math.atan(t * Math.max(1, aspect)) + 0.1 });
+  }
+  /** Is any of this strip in front of the camera? A coarse test on its ends. */
+  _seen(c) {
+    const [x0, x1] = [c * CHUNK - this.cam[0], (c + 1) * CHUNK - this.cam[0]];
+    if (x0 <= 0 && x1 >= 0) return true;
+    return [x0, x1].some((x) => [-700, -200, 0, 200, 700].some((z) => x * this.fwd[0] + z * this.fwd[2] > -40 && Math.abs(x * this.right[0] + z * this.right[2]) < (x * this.fwd[0] + z * this.fwd[2]) * Math.tan(this.spread) + 160));
+  }
+
+  _back(el, s) {
+    const tr = this.trail;
+    const t = el - s;
+    let k = tr.length - 1;
+    while (k > 0 && tr[k - 1].el > t) k--;
+    const b = tr[k];
+    const a = tr[Math.max(0, k - 1)];
+    const q = b.el > a.el ? clamp((t - a.el) / (b.el - a.el), 0, 1) : 0;
+    const out = {};
+    for (const key of ['x', 'y', 'z', 'pull', 'h', 'roll', 'pitch', 'yaw']) out[key] = lerp(a[key], b[key], q);
+    out.x -= Math.max(0, a.el - t) * SPEED; // before the trail starts: straight back
+    return out;
+  }
+  /** The others fly your line a moment later, so your pull runs back through them. */
+  _company(u, el, rel, dt, frozen) {
+    let k = 0;
+    for (const b of this.company) {
+      if (b.born == null) continue;
+      const side = k % 2 ? 1 : -1;
+      const rank = Math.floor(k / 2) + 1;
+      k++;
+      const inn = smooth(0, 6, this.clock - b.born);
+      const s = this._back(el, 0.1 + rank * 0.15);
+      const w = (q, r) => Math.sin(this.clock * q + b.seed * r);
+      const p = [s.x - 0.5 * w(0.5, 2) - (1 - inn) * 45, s.y + 0.55 * w(0.8, 1.9) + rank * 0.25 - (1 - inn) * 4, s.z + side * (2.7 + rank * 1.5) + 0.5 * w(0.43, 3.1) + side * (1 - inn) * 16];
+      this._bird(u, b, frozen ? 0.4 : Math.max(s.pull, (1 - inn) * 0.9), rel(p), { pitch: s.pitch, roll: s.roll + 0.06 * w(0.6, 1), yaw: s.yaw, size: 1.55, fade: 0.05 + 0.6 * (1 - inn) ** 3 }, dt);
+    }
+  }
+
+  // ---- the wind you make ------------------------------------------------------------------------------------------
+  /** Threads of silk from the wings. How far they spread, shine and ripple is the pull at the moment they were made. */
+  _silk(el, m, over, frozen) {
+    const { gl, silk, cam, clock } = this;
+    const N = 11;
+    const LONG = 4.4;
+    const STEPS = 54;
+    const D = silk.data;
+    let n = 0;
+    const span = BIRDS[this.kind].span * BIRDS[this.kind].size * 2.05;
+    const pts = Array.from({ length: STEPS + 1 }, (_, i) => ({ ...this._back(el, LONG * (i / STEPS) ** 1.25), age: (i / STEPS) ** 1.25 }));
+    const col = (hot) => mix3(m.silk, [1, 0.62, 0.3], hot * 0.8);
+    for (let j = 0; j < N; j++) {
+      const q = (j / (N - 1)) * 2 - 1;
+      let last = null;
+      const edge = 1 - Math.abs(q) * 0.45;
+      const long = 0.55 + 0.45 * hash(j, 31);
+      for (let i = 0; i <= STEPS; i++) {
+        const p = pts[i];
+        const pull = Math.min(1.8, p.pull);
+        const wide = span * (0.5 + 0.55 * pull) * (1 + p.age * 1.5 * (0.35 + pull));
+        const lift = Math.sin(clock * 2.2 - p.age * 9 + j * 0.55) * (0.1 + 0.42 * pull) * (0.25 + p.age * 1.6) + Math.sin(clock * 13 - p.age * 34 + j * 2) * Math.max(0, pull - 1.1) * 0.55 * (0.3 + p.age);
+        const x = p.x - cam[0] - 0.5 - (frozen ? p.age * 12 : 0);
+        const y = p.y - cam[1] + lift - q * q * 0.15 * pull;
+        const drift = Math.sin(clock * 0.9 - p.age * 5 + j * 0.9) * p.age * (0.7 + 1.1 * pull) + Math.sin(clock * 2.6 - p.age * 13 + j * 1.7) * p.age * 0.35 * pull;
+        const z = p.z - cam[2] + q * wide + drift;
+        // Face the camera; width in pixels, so far threads stay fine.
+        const far = Math.hypot(x, y, z);
+        const w = (far / this.px) * (0.55 + 1.15 * Math.min(1.3, pull) * edge) * (1 - 0.5 * p.age) * this.scale;
+        const a = (0.1 + 0.62 * Math.min(1.25, pull)) * edge * Math.max(0, 1 - p.age / long) ** 1.3 * Math.min(1, i / 3);
+        const c = col(smooth(1.15, 1.7, p.pull));
+        let dx = -1;
+        let dy = 0;
+        let dz = 0;
+        if (last) { dx = x - last[0]; dy = y - last[1]; dz = z - last[2]; }
+        let [nx, ny, nz] = [dy * z - dz * y, dz * x - dx * z, dx * y - dy * x];
+        const l = Math.hypot(nx, ny, nz) || 1;
+        nx /= l; ny /= l; nz /= l;
+        const put = (s) => { D.set([x + nx * w * s, y + ny * w * s, z + nz * w * s, c[0], c[1], c[2], a], n * 7); n++; };
+        if (i === 0) { if (n) { D.copyWithin(n * 7, (n - 1) * 7, n * 7); n++; } put(1); if (n > 1) { D.copyWithin(n * 7, (n - 1) * 7, n * 7); n++; } put(-1); } else { put(1); put(-1); }
+        last = [x, y, z];
+      }
+    }
+    this._use('silk');
+    gl.bindVertexArray(silk.vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, silk.buf);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, D.subarray(0, n * 7));
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, n);
+  }
+
+  /** A string of small lights along the line ahead: it rises before each pull and dips for each rest. Fly through them and they scatter. */
+  _lights(el, m, frozen, dt) {
+    const { gl, dots, cam, trip } = this;
+    const D = dots.data;
+    let n = 0;
+    const add = (x, y, z, size, c, a) => { if (n < 400) { D.set([x - cam[0], y - cam[1], z - cam[2], size, c[0], c[1], c[2], a], n * 8); n++; } };
+    const gap = 0.5;
+    const first = Math.ceil(el / gap);
+    const at = (k) => { const t = k * gap; const x = t * SPEED; return [x, pathFloor(trip, x) + this.wave(t) * CLIMB, pathZ(x)]; };
+    const warm = mix3(m.sunCol, [1, 1, 1], 0.2);
+    for (let k = first; k < first + 20; k++) {
+      if (k * gap > this.plan.total) break;
+      const p = at(k);
+      const away = (k * gap - el) / (20 * gap);
+      add(p[0] + 1.5, p[1], p[2], 0.5 + 0.12 * Math.sin(this.clock * 3 + k), warm, 0.85 * (1 - away) * smooth(0, 0.04, away));
+    }
+    if (!frozen && this.nextLight != null && first > this.nextLight && first - this.nextLight < 4) {
+      const p = at(this.nextLight);
+      if (Math.abs(p[1] - this.bird[1]) < 3.2) for (let q = 0; q < 9; q++) this.sparks.push({ p: [this.bird[0] + 1, this.bird[1], this.bird[2]], v: [SPEED * 0.75 + 5 * (hash(q + first, 1) - 0.5), 5 * (hash(q + first, 2) - 0.4), 6 * (hash(q + first, 3) - 0.5)], t: 0 });
+    }
+    this.nextLight = first;
+    this.sparks = this.sparks.filter((s) => (s.t += dt) < 1.1);
+    for (const s of this.sparks) {
+      for (let i = 0; i < 3; i++) s.p[i] += s.v[i] * dt;
+      s.v[1] -= 3 * dt;
+      add(...s.p, 0.3, warm, (1 - s.t / 1.1) ** 2 * 0.9);
+    }
+    const u = this._use('dots');
+    gl.uniform1f(u.uPx, this.px);
+    gl.bindVertexArray(dots.vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, dots.buf);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, D.subarray(0, n * 8));
+    gl.drawArrays(gl.POINTS, 0, n);
+  }
+
+  _weather(m, pull, over, dt) {
+    const { gl, cam } = this;
+    // The wind blows back past the bird, harder as you pull. Its travel is added up so changes never jump.
+    this.blown = (this.blown || 0) + dt * (2 + 5 * m.wind + 9 * Math.min(1.6, pull) + 8 * over);
+    gl.bindVertexArray(this.empty);
+    const fall = (kind, amount, count, box, vel, drift, col) => {
+      if (amount < 0.02) return;
+      const u = this._use('fall');
+      gl.uniform1i(u.uKind, kind);
+      gl.uniform3f(u.uCamBox, cam[0] % box[0] + drift, cam[1] % box[1], cam[2] % box[2]);
+      gl.uniform4f(u.uBox, ...box, this.clock);
+      gl.uniform3fv(u.uVel, vel);
+      gl.uniform1f(u.uPx, this.px);
+      gl.uniform4f(u.uCol, ...col);
+      const n = Math.round(count * amount);
+      gl.drawArrays(kind === 0 ? gl.LINES : gl.POINTS, 0, kind === 0 ? n * 2 : n);
+    };
+    const d = this.blown;
+    const wrap = (box) => d % box;
+    fall(0, m.rain, 900, [44, 30, 44], [-3, -24, 1], wrap(44), [...mix3(m.silk, m.sky[2], 0.3), 0.5]);
+    fall(1, m.snow, 900, [46, 30, 46], [0, -1.9, 0], wrap(46), [1, 1, 1, 0.95]);
+    fall(2, m.motes, 150, [40, 22, 40], [0, 0.25, 0], wrap(40) * 0.999, [...(m.night > 0.4 ? [0.85, 1, 0.5] : mix3(m.sunCol, [1, 1, 1], 0.3)), 0.95]);
+  }
+
+  destroy() {
+    for (const ch of [...this.chunks.values()]) this._drop(ch);
+    this.gl.getExtension('WEBGL_lose_context')?.loseContext();
+  }
+}

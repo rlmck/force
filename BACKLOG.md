@@ -23,6 +23,7 @@ From README → "First session with the real scale" and PROTOCOL.md:
 - [ ] Auto-sleep timeout, and whether adverts resume without reconnecting
 - [ ] Stable flag and unit nibble behaviour (`st` code unverified)
 - [ ] A full 24-rep CF test: data-quality rating and per-rep coverage
+- [ ] ARC flight on Ross's phone: smoothness and battery over a full session, full-screen landscape, and sound levels on headphones (only checked in a desktop browser and by measuring levels)
 - [ ] A full rehab session at a low target: band hit rate and overshoot tone behave sensibly
 
 ## Ideas

@@ -2,6 +2,12 @@
 
 `APP_VERSION` (core.js) and `package.json` follow the release. `VERSION` in `site/sw.js` gets a `-n` suffix that is bumped on every deploy.
 
+## 1.22.0 (sw `force-1.22.0-1`)
+
+- **ARC endurance is a flight.** Choose a bird (barn owl, crow, robin, wood pigeon, kingfisher, puffin, red kite or peregrine) and fly from the sea cliffs at first light to a lake at night, through rain, sun, snow and wind. The bird follows the live pull: light, on target or too hard all show, and letting go glides. The camera sweeps to a new view with each place, or about every 5 minutes, and other birds join as you go.
+- **Sound for headphones**: wind, waves, rain, birdsong, a slow score, and a soft note that swells with your pull, on top of the pull and release notes. A button turns it off and keeps the notes.
+- "No bird, just the gauge" keeps the plain view. The session itself is unchanged: same counting, pause, tare and automatic pause without a signal.
+
 ## 1.21.1 (sw `force-1.21.1-1`)
 
 - **ARC setup fits on one screen**, with no scrolling.

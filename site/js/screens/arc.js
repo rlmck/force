@@ -8,6 +8,7 @@ import { h, icon, Gauge, niceMax, force, forceU, unit, clock, dateTime, segmente
 import { unlockAudio, beep, cuePlayer } from '../audio.js';
 import { connectScale, keepAwake } from '../app.js';
 import { exportPayload, stamp } from './history.js';
+import { birdPicker, birdChoice, birdName, flightView, PLAIN } from './arc-flight.js';
 
 const HAND = { B: 'Both hands', L: 'Left hand', R: 'Right hand' };
 const LEAD_IN = 3; // s of "get ready" after a pause
@@ -68,12 +69,20 @@ function setupView(view) {
     split.textContent = o.hands === 'LR' ? `Left ${o.minutes} min, then right ${o.minutes} min${many ? `, ${times(o.sets)}` : ''}. ${plan.pulls / 2} pulls each.`
       : o.hands === 'ALT' ? `Left and right take turns. ${plan.pulls} pulls, shared.`
         : `Both hands. ${plan.pulls} pulls${many ? `, ${clock(o.setRest)} rest between sets` : ''}.`;
+    tiles.classList.toggle('three', o.hands === 'B' && many);
     restTile.hidden = !(o.hands === 'B' && many); // when hands swap, one rests while the other works
   };
   const nudge = (d, label) => h('button', { type: 'button', 'aria-label': `${d > 0 ? 'Add' : 'Take off'} ${Math.abs(d)} kg`, onclick: () => set('target', o.target + d) }, label);
   const tile = (label, k, format, cls = '') => h('div', { class: `arc-tile ${cls}` }, h('span', { class: 'form-label' }, label), stepper(o[k], { ...L[k], format }, (v) => set(k, v)));
-  const restTile = tile('Rest between sets', 'setRest', (v) => clock(v), 'full');
+  const restTile = tile('Between sets', 'setRest', (v) => clock(v));
+  const tiles = h('div', { class: 'arc-tiles' },
+    tile(timeLabel, 'minutes', (v) => `${v} min`, 'half'),
+    tile(setsLabel, 'sets', (v) => v, 'half'),
+    tile('Pull', 'work', (v) => `${v} s`),
+    tile('Rest', 'rest', (v) => `${v} s`),
+    restTile);
 
+  const picker = birdPicker((bird) => settings.setArc('bird', bird));
   const startBtn = h('button', { class: 'btn primary wide start-btn', onclick: () => start(o) }, 'Start');
   const connectBtn = h('button', { class: 'btn primary wide', onclick: () => connectScale() }, 'Connect scale');
   const status = h('p', { class: 'muted small center' });
@@ -81,18 +90,14 @@ function setupView(view) {
     h('header', { class: 'screen-head' },
       h('a', { class: 'back-btn', href: '#train' }, '‹ Train'),
       h('h1', {}, 'ARC endurance')),
+    picker.el,
     h('div', { class: 'arc-target' },
       h('span', { class: 'form-label' }, 'Target weight'),
       h('div', { class: 'arc-nudge' }, nudge(-1, '−1'), nudge(-0.1, '−0.1'), target, nudge(0.1, '+0.1'), nudge(1, '+1')),
       counts),
     h('div', { class: 'arc-hands' },
       segmented(Object.entries(ARC_HANDS).map(([value, label]) => ({ value, label })), o.hands, (v) => set('hands', v))),
-    h('div', { class: 'arc-tiles' },
-      tile(timeLabel, 'minutes', (v) => `${v} min`),
-      tile(setsLabel, 'sets', (v) => v),
-      tile('Pull', 'work', (v) => `${v} s`),
-      tile('Rest', 'rest', (v) => `${v} s`),
-      restTile),
+    tiles,
     h('p', { class: 'arc-summary' }, total, split),
     h('div', { class: 'arc-go' }, connectBtn, startBtn, status));
   refresh();
@@ -108,7 +113,7 @@ function setupView(view) {
   };
   tick();
   const timer = setInterval(tick, 250);
-  return () => clearInterval(timer);
+  return () => { clearInterval(timer); picker.stop(); };
 }
 
 // ---- screen: fullscreen landscape while running (both need Start's tap; either may be refused) ---
@@ -133,7 +138,7 @@ function start(opts) {
     marks: [], // per pull so far: did it count?
     counted: 0, misses: 0, lastPhase: null, block: -1, savedAt: now(),
     cues: cuePlayer(arcCues(plan)),
-    rec: { id: newId('arc'), type: 'arc', createdAt: Date.now(), status: 'running', options: o, elapsed: 0, samples: [], source: source.mode, tare: source.tare },
+    rec: { id: newId('arc'), type: 'arc', createdAt: Date.now(), status: 'running', options: o, elapsed: 0, samples: [], bird: birdChoice(), source: source.mode, tare: source.tare },
   };
   run.cues.seek(-o.countdown);
   source.simQuiet(false);
@@ -305,8 +310,69 @@ export async function recoverArc() {
 }
 
 // ---- running -----------------------------------------------------------------------------------
+/** What to show right now, for both views. Null once the session is over. */
+function readout() {
+  if (!arcRunning()) return null;
+  const { o, plan } = run;
+  const el = elapsed();
+  const ph = arcPhaseAt(el, plan);
+  const paused = run.held != null;
+  const lead = run.resumeAt != null;
+  const live = scaleLive();
+  const next = plan.blocks[ph.block + 1];
+  const swap = (ph.phase === 'break' && ph.hand !== 'B') || ph.swap ? `Next: ${HAND[ph.hand].toLowerCase()}.`
+    : ph.phase === 'pull' && ph.rep === plan.protocol.reps - 1 ? (next && next.hand !== plan.blocks[ph.block].hand ? 'Last pull on this hand.' : !next ? 'Last pull.' : '')
+      : ph.last ? 'That was the last pull.' : '';
+  const sig = source.signal();
+  return {
+    el, ph, paused, lead, live, sig,
+    pulling: !paused && ph.phase === 'pull',
+    word: lead ? 'Ready' : paused ? 'Paused' : { countdown: 'Ready', pull: 'Pull', rest: 'Rest', swap: 'Swap', break: 'Rest', done: 'Done' }[ph.phase === 'rest' && ph.swap ? 'swap' : ph.phase],
+    secs: lead ? Math.max(1, Math.ceil(run.resumeAt - now())) : paused || ph.phase === 'done' ? '' : ph.phase === 'break' ? clock(ph.remaining) : Math.max(1, Math.ceil(ph.remaining)),
+    cue: paused && !lead ? (!live ? (source.mode === 'none' ? 'The scale is not connected.' : sig.off ? 'The scale is off. Turn it on to carry on.' : 'No signal. Press the button on the scale to wake it.') : run.quiet ? 'The scale is back.' : run.why || '')
+      : ph.phase === 'countdown' ? 'Hands off the scale.'
+        : run.misses >= o.missLimit / 2 ? `${run.misses} missed in a row. The session ends at ${o.missLimit}.`
+          : swap,
+    hand: HAND[ph.hand] || '',
+    setNo: o.sets > 1 ? ` Set ${plan.blocks[ph.block].set + 1} of ${o.sets}` : '',
+    left: clock(plan.total - Math.max(0, el)),
+    sigText: sig.state === 'stale' ? `Signal ${sig.since.toFixed(1)} s` : sig.state === 'lost' ? `No signal ${Math.floor(sig.since)} s` : sig.state === 'live' ? 'Live' : 'Waiting',
+  };
+}
+
+/** Pause, Tare and the rest: the same buttons in both views. */
+function controls() {
+  const btn = (label, onclick, cls = '') => h('button', { class: `btn ${cls}`, type: 'button', onclick }, label);
+  const b = {
+    pause: btn('Pause', () => (run.held == null || run.resumeAt != null ? pause() : resume())),
+    link: btn('Connect scale', () => connectScale()),
+    tare: btn('Tare', tare),
+    skip: btn('Skip rest', skipBreak, 'ghost'),
+    end: btn('Finish', () => finish('user'), 'danger-ghost'),
+  };
+  b.update = ({ ph, paused, lead, live }) => {
+    const off = paused && !lead && !live;
+    b.pause.textContent = paused && !lead ? 'Resume' : 'Pause';
+    b.pause.disabled = off; // no resuming until the scale is back
+    b.link.hidden = !(off && source.mode === 'none');
+    b.pause.classList.toggle('primary', paused && !lead);
+    b.end.hidden = !paused || lead;
+    b.skip.hidden = paused || ph.phase !== 'break' || ph.remaining <= 6;
+  };
+  return b;
+}
+
 function runView(view) {
   document.body.classList.add('immersive');
+  // The flight if this phone can draw it, or the plain gauge.
+  const stop = (!run.plain && run.rec.bird !== PLAIN && flightView(view, { run, readout, buttons: controls(), onLost: () => { run.plain = true; rerender(); } })) || gaugeView(view);
+  return () => {
+    stop();
+    document.body.classList.remove('immersive');
+  };
+}
+
+function gaugeView(view) {
   const { o, plan } = run;
   const fill = h('div', { class: 'arc-fill' });
   const hand = h('b');
@@ -321,11 +387,7 @@ function runView(view) {
   const gauge = new Gauge({ size: 300, stroke: 20, center: h('div', { class: 'gauge-center' }, num, h('div', { class: 'big-unit' }, unit())) });
   const state = h('div', { class: 'arc-state' });
   const tally = h('b');
-  const pauseBtn = h('button', { class: 'btn', type: 'button', onclick: () => (run.held == null || run.resumeAt != null ? pause() : resume()) });
-  const linkBtn = h('button', { class: 'btn', type: 'button', onclick: () => connectScale() }, 'Connect scale');
-  const tareBtn = h('button', { class: 'btn', type: 'button', onclick: tare }, 'Tare');
-  const skipBtn = h('button', { class: 'btn ghost', type: 'button', onclick: skipBreak }, 'Skip rest');
-  const endBtn = h('button', { class: 'btn danger-ghost', type: 'button', onclick: () => finish('user') }, 'Finish');
+  const buttons = controls();
   put(view, fill,
     h('div', { class: 'arc-top' }, h('div', {}, hand, setNo), stale, h('div', { class: 'arc-left' }, left, h('span', {}, 'left'))),
     h('div', { class: 'arc-bar' }, bar),
@@ -334,40 +396,28 @@ function runView(view) {
       h('div', { class: 'arc-dial' }, gauge.el, state)),
     h('div', { class: 'arc-bottom' },
       h('div', { class: 'arc-tally' }, tally, h('span', {}, 'pulls')),
-      skipBtn, endBtn, linkBtn, tareBtn, pauseBtn));
+      buttons.skip, buttons.end, buttons.link, buttons.tare, buttons.pause));
 
   const minKg = (o.target * o.countPct) / 100;
   const band = [minKg, (o.target * o.heavyPct) / 100];
   let top = o.target * 1.5;
   let raf;
   const frame = () => {
-    if (!arcRunning()) return;
-    const el = elapsed();
-    const ph = arcPhaseAt(el, plan);
-    const paused = run.held != null;
-    const lead = run.resumeAt != null;
-    const pulling = !paused && ph.phase === 'pull';
+    const r = readout();
+    if (!r) return;
+    const { ph, paused, pulling } = r;
     view.dataset.phase = paused ? 'paused' : ph.phase;
     fill.style.transform = `scaleX(${(paused ? 0 : pulling ? ph.progress : ph.phase === 'rest' || ph.phase === 'break' ? 1 - ph.progress : 0).toFixed(4)})`;
-    word.textContent = lead ? 'Ready' : paused ? 'Paused' : { countdown: 'Ready', pull: 'Pull', rest: 'Rest', swap: 'Swap', break: 'Rest', done: 'Done' }[ph.phase === 'rest' && ph.swap ? 'swap' : ph.phase];
-    secs.textContent = lead ? Math.max(1, Math.ceil(run.resumeAt - now())) : paused || ph.phase === 'done' ? '' : ph.phase === 'break' ? clock(ph.remaining) : Math.max(1, Math.ceil(ph.remaining));
-    const next = plan.blocks[ph.block + 1];
-    const swap = (ph.phase === 'break' && ph.hand !== 'B') || ph.swap ? `Next: ${HAND[ph.hand].toLowerCase()}.`
-      : ph.phase === 'pull' && ph.rep === plan.protocol.reps - 1 ? (next && next.hand !== plan.blocks[ph.block].hand ? 'Last pull on this hand.' : !next ? 'Last pull.' : '')
-        : ph.last ? 'That was the last pull.' : '';
-    const live = scaleLive();
-    cue.textContent = paused && !lead ? (!live ? (source.mode === 'none' ? 'The scale is not connected.' : source.signal().off ? 'The scale is off. Turn it on to carry on.' : 'No signal. Press the button on the scale to wake it.') : run.quiet ? 'The scale is back.' : run.why || '')
-      : ph.phase === 'countdown' ? 'Hands off the scale.'
-        : run.misses >= o.missLimit / 2 ? `${run.misses} missed in a row. The session ends at ${o.missLimit}.`
-          : swap;
-    hand.textContent = HAND[ph.hand] || '';
-    setNo.textContent = o.sets > 1 ? ` Set ${plan.blocks[ph.block].set + 1} of ${o.sets}` : '';
-    left.textContent = clock(plan.total - Math.max(0, el));
-    bar.style.transform = `scaleX(${Math.max(0, Math.min(1, el / plan.total)).toFixed(4)})`;
+    word.textContent = r.word;
+    secs.textContent = r.secs;
+    cue.textContent = r.cue;
+    hand.textContent = r.hand;
+    setNo.textContent = r.setNo;
+    left.textContent = r.left;
+    bar.style.transform = `scaleX(${Math.max(0, Math.min(1, r.el / plan.total)).toFixed(4)})`;
     tally.textContent = `${run.counted} / ${plan.pulls}`;
-    const sig = source.signal();
-    stale.className = `stale-ind ${sig.state}`;
-    stale.textContent = sig.state === 'stale' ? `Signal ${sig.since.toFixed(1)} s` : sig.state === 'lost' ? `No signal ${Math.floor(sig.since)} s` : sig.state === 'live' ? 'Live' : 'Waiting';
+    stale.className = `stale-ind ${r.sig.state}`;
+    stale.textContent = r.sigText;
 
     const v = Math.max(0, source.value ?? 0);
     top = pulling ? Math.max(top, v) : ph.phase === 'pull' ? top : o.target * 1.5; // grow for a hard pull, settle back in the rest
@@ -377,14 +427,7 @@ function runView(view) {
     const st = !pulling ? '' : v < minKg ? 'low' : v > band[1] ? 'high' : 'in';
     state.className = `arc-state ${st}`;
     state.textContent = { low: `Pull past ${forceU(minKg)}`, in: v < o.target * 0.9 ? 'Good, it counts' : 'On target', high: 'Heavy, ease off', '': `Target ${forceU(o.target)}` }[st];
-
-    const off = paused && !lead && !live;
-    pauseBtn.textContent = paused && !lead ? 'Resume' : 'Pause';
-    pauseBtn.disabled = off; // no resuming until the scale is back
-    linkBtn.hidden = !(off && source.mode === 'none');
-    pauseBtn.classList.toggle('primary', paused && !lead);
-    endBtn.hidden = !paused || lead;
-    skipBtn.hidden = paused || ph.phase !== 'break' || ph.remaining <= 6;
+    buttons.update(r);
     raf = requestAnimationFrame(frame);
   };
   frame();
@@ -392,7 +435,6 @@ function runView(view) {
     cancelAnimationFrame(raf);
     gauge.destroy();
     delete view.dataset.phase;
-    document.body.classList.remove('immersive');
   };
 }
 
@@ -448,7 +490,7 @@ export function mountArcSession(view, id) {
       h('header', { class: 'screen-head' },
         h('a', { class: 'back-btn', href: '#history' }, '‹ History'),
         h('h1', {}, 'ARC endurance', d.a.complete ? null : h('span', { class: 'tag warn' }, 'Ended early')),
-        h('p', { class: 'lede' }, [dateTime(r.createdAt), ARC_HANDS[r.options?.hands]?.toLowerCase(), r.source === 'sim' ? 'Simulated' : null].filter(Boolean).join(' · '))),
+        h('p', { class: 'lede' }, [dateTime(r.createdAt), ARC_HANDS[r.options?.hands]?.toLowerCase(), birdName(r.bird)?.toLowerCase(), r.source === 'sim' ? 'Simulated' : null].filter(Boolean).join(' · '))),
       d.body,
       h('div', { class: 'export-bar' },
         h('button', { class: 'btn ghost', onclick: () => shareFile(`force-arc-${stamp()}.json`, exportPayload([r]), 'application/json') }, icon('share', 18), 'JSON'),

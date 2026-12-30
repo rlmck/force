@@ -1,7 +1,7 @@
 // Force — pure analysis functions. No DOM, no browser APIs: everything here runs in Node tests too.
 // Times are in seconds, forces in kg. Sample arrays are [[t, f], ...] sorted by t.
 
-export const APP_VERSION = '1.21.1';
+export const APP_VERSION = '1.22.0';
 export const KG_TO_N = 9.80665;
 
 // ---------------------------------------------------------------------------------------------
@@ -1240,6 +1240,54 @@ export function arcCues(plan) {
   }
   out.push({ t: plan.total + 0.6, kind: 'done' });
   return out;
+}
+
+// ---- the flight (flight/): the bird's height follows the live force --------------------------------
+const SETTLE = 4.74; // ωt at which a critically damped step is 95 % settled
+/** Speeds (ω) for the flight: a pull's length to climb, a rest's length to come down. */
+export const arcSpeeds = (p) => ({ up: SETTLE / Math.max(4, p.work), down: SETTLE / Math.max(2.5, p.rest) });
+/** One exact step of a critically damped glide toward `goal`, so the path is smooth at any frame rate. */
+export function glideStep({ h, v }, goal, w, dt) {
+  const a = h - goal;
+  const b = v + w * a;
+  const e = Math.exp(-w * dt);
+  return { h: goal + (a + b * dt) * e, v: (b - w * (a + b * dt)) * e };
+}
+/** Height the flight heads for at `force`: in proportion up to 1 at the target, then flattening off (never past 1.6), so pulling too hard shows without leaving the screen. */
+export const arcLift = (force, target) => {
+  const r = Math.max(0, (force || 0) / target);
+  return r <= 1 ? r : 1 + 0.6 * (1 - Math.exp(-(r - 1) / 0.6));
+};
+/** Advance the flight: slow up while pulling, quicker down once released. */
+export function arcFlight(state, force, target, protocol, dt) {
+  const goal = arcLift(force, target);
+  const w = arcSpeeds(protocol);
+  return glideStep(state, goal, goal > 0.3 ? w.up : w.down, dt);
+}
+
+/**
+ * The wave to ride: the flight of someone on target every pull, reacting `lag` s after each cue.
+ * Returns height(el), 0–1, interpolated from a 0.1 s table.
+ */
+export function arcWave(plan, lag = 0.4) {
+  const dt = 0.1;
+  const n = Math.ceil(plan.total / dt) + 100;
+  const table = new Float32Array(n);
+  let s = { h: 0, v: 0 };
+  let b = 0;
+  for (let i = 1; i < n; i++) {
+    const t = i * dt - lag;
+    while (b < plan.blocks.length - 1 && t >= plan.blocks[b].end) b++;
+    const x = t - plan.blocks[b].start;
+    const on = t < plan.blocks[b].end && x >= 0 && phaseAt(x, plan.protocol).phase === 'pull';
+    s = arcFlight(s, on ? 1 : 0, 1, plan.protocol, dt);
+    table[i] = s.h;
+  }
+  return (el) => {
+    const x = Math.max(0, Math.min(n - 1.001, el / dt));
+    const i = Math.floor(x);
+    return table[i] + (table[i + 1] - table[i]) * (x - i);
+  };
 }
 
 /** Does this pull count? samples: [t, kg]; the pull window is [start, end]. Pulling harder than the target is fine. */

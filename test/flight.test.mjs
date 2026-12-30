@@ -1,0 +1,67 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { arcPlan, arcLift, arcFlight, arcWave, glideStep, arcSpeeds } from '../site/js/core.js';
+import { PLACES, SPEED, CLIMB, journey, ground, pathFloor, pathZ } from '../site/js/flight/places.js';
+import { BIRDS, BIRD_KEYS, birdMesh } from '../site/js/flight/birds.js';
+
+test('lift follows the pull: nothing at rest, 1 on target, a little more when too hard', () => {
+  assert.equal(arcLift(0, 5), 0);
+  assert.ok(Math.abs(arcLift(5, 5) - 1) < 1e-9);
+  assert.ok(arcLift(2.5, 5) > 0.35 && arcLift(2.5, 5) < 0.65);
+  assert.ok(arcLift(8, 5) > arcLift(6, 5) && arcLift(500, 5) <= 1.6);
+  assert.equal(arcLift(-1, 5), 0);
+});
+
+test('the glide does not depend on the frame rate', () => {
+  const fly = (fps, s0 = 3) => { let s = { h: 0, v: 0 }; for (let i = 0; i < s0 * fps; i++) s = arcFlight(s, 5, 5, { work: 7, rest: 3 }, 1 / fps); return s.h; };
+  assert.ok(Math.abs(fly(20) - fly(120)) < 0.01, `${fly(20)} ${fly(120)}`);
+  assert.ok(fly(60, 7) > 0.9, 'up by the end of the pull');
+  const s = glideStep({ h: 1, v: 0 }, 0, arcSpeeds({ work: 7, rest: 3 }).down, 10);
+  assert.ok(Math.abs(s.h) < 0.05, 'a long frame settles instead of overshooting');
+});
+
+test('the guide line rises for pulls, falls for rests and never jumps', () => {
+  const w = arcWave(arcPlan({ minutes: 2 }));
+  assert.ok(w(6.5) > 0.85 && w(10) < 0.3);
+  for (let t = 0.05; t < 240; t += 0.05) assert.ok(Math.abs(w(t) - w(t - 0.05)) < 0.06, `at ${t}`);
+});
+
+test('the journey starts at sea, ends at the lake, and fits any session', () => {
+  for (const total of [60, 120, 600, 1200, 2400, 7200]) {
+    const j = journey(total);
+    assert.equal(j.route[0], 'sea');
+    assert.equal(j.route.at(-1), 'lake');
+    assert.ok(j.route.every((k) => PLACES[k]));
+    // The sky changes gradually, borders included.
+    let last = j.mood(0);
+    for (let t = 0.25; t <= total; t += 0.25) {
+      const m = j.mood(t);
+      assert.ok(Math.abs(m.sky[2][0] - last.sky[2][0]) < 0.03 && Math.abs(m.rain - last.rain) < 0.05, `${total} at ${t}`);
+      last = m;
+    }
+  }
+  assert.equal(journey(2400).route.length, 6);
+});
+
+test('the bird always has room below it', () => {
+  for (const total of [120, 2400]) {
+    const j = journey(total);
+    for (let x = 0; x < total * SPEED; x += 7) {
+      const low = pathFloor(j, x) - 0.08 * CLIMB;
+      for (const side of [-2, 0, 2]) assert.ok(low - Math.max(0, ground(j, x, pathZ(x) + side)) > 1, `${total} s, x ${x}`);
+    }
+  }
+});
+
+test('every bird has a name, a clean mesh and two wings', () => {
+  for (const k of ['owl', 'crow', 'robin', 'pigeon']) assert.ok(BIRD_KEYS.includes(k));
+  for (const k of BIRD_KEYS) {
+    const m = birdMesh(k);
+    assert.equal(m.data.length, m.count * 11);
+    assert.equal(m.count % 3, 0);
+    assert.ok(m.data.every(Number.isFinite), k);
+    let wings = 0;
+    for (let i = 0; i < m.count; i++) wings += m.data[i * 11 + 9];
+    assert.equal(wings, 0, `${BIRDS[k].name} is lopsided`);
+  }
+});
