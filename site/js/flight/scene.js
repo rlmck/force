@@ -2,7 +2,7 @@
 // the birds that join you, and a camera that sweeps from one view to the next.
 // What the bird and the air do comes from the live force. See places.js for the world and birds.js for the birds.
 import { arcFlight, arcWave, followForce } from '../core.js';
-import { SPEED, CLIMB, journey, ground, pathZ, pathFloor, smooth, mix3, hash, n2, PLACES } from './places.js';
+import { SPEED, CLIMB, journey, ground, pathZ, pathFloor, heading, shotPlan, viewAt, hang, clearOf, smooth, mix3, hash, n2, PLACES } from './places.js';
 import { BIRDS, BIRD_KEYS, birdMesh } from './birds.js';
 
 const TAU = Math.PI * 2;
@@ -40,6 +40,13 @@ vec3 lit(vec3 col, vec3 n) {
   float k = smoothstep(-0.3, 0.85, dot(n, uSun));
   vec3 amb = mix(uShade, uSky1, 0.3 + 0.2 * n.y);
   return col * (amb * 0.82 + uLight * k * 0.72);
+}
+`;
+const SHADOW = `uniform vec4 uMark[8];
+float shadow(vec3 p) {
+  float k = 1.0;
+  if (dot(p, p) < 3600.0) for (int i = 0; i < 8; i++) k *= 1.0 - uMark[i].w * smoothstep(1.0, 0.25, length(p.xz - uMark[i].xy) / max(uMark[i].z, 0.01));
+  return k;
 }
 `;
 const FLAT_N = `vec3 facet(vec3 p) { return normalize(cross(dFdx(p), dFdy(p))); }
@@ -101,14 +108,14 @@ void main() {
 
   land: [`layout(location=0) in vec3 aPos; layout(location=1) in vec3 aCol; uniform mat4 uVP; uniform vec3 uOff; out vec3 vP; flat out vec3 vC; out float vY;
 void main() { vP = aPos + uOff; vC = aCol; vY = aPos.y; gl_Position = uVP * vec4(vP, 1.0); }`,
-  `${FLAT_N}in vec3 vP; flat in vec3 vC; in float vY; out vec4 o;
+  `${FLAT_N}${SHADOW}in vec3 vP; flat in vec3 vC; in float vY; out vec4 o;
 void main() {
   vec3 n = facet(vP);
   n = normalize(mix(n, vec3(0.0, 1.0, 0.0), 0.75 * smoothstep(140.0, 460.0, length(vP)))); // soft far hills, no saw teeth
   vec3 c = lit(vC * (1.0 - 0.3 * smoothstep(1.6, 0.0, vY)), n);
   float lap = 0.28 + 0.16 * sin(uTime * 0.8 + vY * 2.0);
   c = mix(c, uSky2, 0.5 * smoothstep(lap, lap - 0.16, vY)); // the edge of the water, lapping
-  o = vec4(hazed(c, vP), 1.0);
+  o = vec4(hazed(c * shadow(vP), vP), 1.0);
 }`],
 
   prop: [`layout(location=0) in vec3 aPos; layout(location=1) in vec4 aCol; layout(location=2) in vec4 iPos; layout(location=3) in vec4 iTint;
@@ -144,7 +151,7 @@ void main() {
   vec2 q = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0;
   vP = vec3(q.x * 2600.0, -uCam.y, q.y * 2600.0);
   gl_Position = uVP * vec4(vP, 1.0);
-}`, `in vec3 vP; out vec4 o; uniform vec3 uCam, uWater0, uWater1; uniform float uPull;
+}`, `${SHADOW}in vec3 vP; out vec4 o; uniform vec3 uCam, uWater0, uWater1; uniform float uPull;
 void main() {
   vec3 d = normalize(vP);
   float dist = length(vP);
@@ -171,7 +178,7 @@ void main() {
   // Fixed to the water, not to the sun: the sun moves between places, and a pattern that turned with it raced across the sea.
   float dash = smoothstep(0.54, 0.59, noise(w * 0.42 + vec2(uTime * 0.25, -uTime * 0.35)) * 0.62 + b * 0.38);
   c += uSunCol * uGlow * path * dash * 0.75 * smoothstep(9.0, 34.0, dist);
-  o = vec4(hazed(c, vP), 1.0);
+  o = vec4(hazed(c * mix(1.0, shadow(vP), 0.7), vP), 1.0);
 }`],
 
   bird: [`layout(location=0) in vec3 aPos; layout(location=1) in vec3 aTop; layout(location=2) in vec3 aUnder; layout(location=3) in vec2 aWing;
@@ -320,6 +327,7 @@ function propMeshes() {
   };
 }
 const HOUSE = [1, 1, 1];
+const WIDE = 5.6; // m from the path to the outermost bird alongside
 
 // ---- land, in strips ahead of the bird -----------------------------------------------------------------
 const CHUNK = 96;
@@ -356,43 +364,23 @@ function landColour(key, x, d, h, slope) {
   return c.map((v) => v * grain);
 }
 
-/** What stands on the land in each place: [mesh, tries per strip, nearest and farthest |d|, size range, test(h, slope, d), tint] */
+/**
+ * What stands on the land in each place: [mesh, tries per strip, nearest and farthest |d|, size range, test(h, slope, d), tint].
+ * The first rows are what the bird threads between; `clearOf` keeps them out of its way and the camera's.
+ */
 const GROWS = {
-  sea: [['tuft', 46, 46, 130, 1.1, 2.4, (h, s) => h > 24 && s < 0.6], ['rock', 14, 40, 110, 1, 4, (h, s) => h > 22 && s < 0.8, 'rock']],
-  pines: [['pine', 230, 13, 250, 8, 19, (h, s) => s < 1.2], ['tuft', 40, 5, 34, 0.8, 1.8, () => true], ['rock', 14, 8, 60, 0.8, 3, () => true, 'rock']],
-  valley: [['tree', 42, 17, 330, 5, 12, (h, s) => s < 0.9], ['sheep', 26, 9, 95, 0.95, 1.35, (h, s) => s < 0.35], ['tuft', 34, 4, 28, 0.6, 1.2, () => true], ['house', 1.2, 60, 200, 6, 8, (h, s) => s < 0.25]],
-  tops: [['snowpine', 44, 14, 120, 6, 13, (h, s) => h < 46 && s < 0.9], ['rock', 26, 8, 120, 1, 5, (h, s) => s < 1.2, 'rock']],
-  edge: [['tuft', 130, 4, 70, 0.7, 1.7, (h, s) => s < 0.7], ['rock', 46, 9, 110, 1, 5, (h, s) => s < 0.8, 'rock'], ['tree', 6, 22, 140, 4, 7, (h, s) => s < 0.4]],
-  lake: [['pine', 90, 60, 280, 8, 16, (h, s) => h > 3 && s < 1.2], ['house', 13, 62, 175, 6.5, 9.5, (h, s) => h > 2.6 && h < 15 && s < 0.45], ['tuft', 30, 55, 130, 1.2, 2.4, (h) => h > 0.4 && h < 3]],
+  sea: [['rock', 11, 4, 40, 1.6, 5, 'wet', 'rock'], ['tuft', 46, 30, 120, 1.1, 2.4, (h, s) => h > 24 && s < 0.6], ['rock', 14, 26, 110, 1, 4, (h, s) => h > 22 && s < 0.8, 'rock']],
+  pines: [['pine', 24, 4, 15, 9, 19, () => true], ['pine', 230, 11, 250, 8, 19, (h, s) => s < 1.2], ['tuft', 60, 0, 30, 0.6, 1.4, () => true], ['rock', 16, 4, 60, 0.8, 2.6, () => true, 'rock']],
+  valley: [['tree', 11, 4, 17, 5, 11, () => true], ['tree', 44, 14, 330, 5, 12, (h, s) => s < 0.9], ['sheep', 30, 3, 80, 0.95, 1.3, (h, s) => s < 0.35], ['tuft', 80, 0, 26, 0.5, 1.1, () => true], ['house', 1.4, 24, 180, 6, 8, (h, s) => s < 0.25]],
+  tops: [['snowpine', 30, 4, 16, 7, 16, () => true], ['snowpine', 80, 11, 130, 6, 15, (h, s) => h < 52 && s < 0.95], ['rock', 30, 4, 120, 0.9, 4, (h, s) => s < 1.2, 'rock']],
+  edge: [['tree', 12, 4, 18, 4, 8, (h, s) => s < 0.6], ['rock', 12, 4, 16, 1.4, 4.5, (h, s) => s < 0.8, 'rock'], ['tuft', 150, 0, 60, 0.6, 1.4, (h, s) => s < 0.7], ['rock', 46, 9, 110, 1, 5, (h, s) => s < 0.8, 'rock'], ['tree', 10, 16, 140, 4, 7, (h, s) => s < 0.4]],
+  lake: [['tuft', 34, 3, 22, 1.1, 2.1, 'wet'], ['rock', 5, 4, 26, 1, 3, 'wet', 'rock'], ['pine', 110, 20, 240, 8, 16, (h, s) => h > 2 && s < 1.2], ['house', 13, 24, 150, 6.5, 9.5, (h, s) => h > 2.2 && h < 15 && s < 0.45], ['tuft', 40, 20, 110, 1.2, 2.4, (h) => h > 0.4 && h < 3]],
 };
-
-// ---- camera views ----------------------------------------------------------------------------------------
-// az: 0 looks across from the right, 90 follows from behind, negative is ahead looking back. aim: metres ahead, up.
-export const SHOTS = {
-  side: { az: 8, up: 5, dist: 15.5, aim: [4.2, 0.6], fov: 45 },
-  rear: { az: 50, up: 10, dist: 17, aim: [9, 0.4], fov: 48, follow: 0.4 },
-  chase: { az: 86, up: 13, dist: 13.5, aim: [13, 0.6], fov: 56, follow: 0.5 },
-  high: { az: 52, up: 19, dist: 21, aim: [11, 0.8], fov: 52, follow: 0.4 },
-  front: { az: -50, up: 5, dist: 14, aim: [-2.5, 0.8], fov: 46 },
-  low: { az: 24, up: -12, dist: 13, aim: [5, 3.2], fov: 62 },
-  portrait: { az: -28, up: 9, dist: 7.4, aim: [0.2, 0.1], fov: 42, follow: 1 },
-  wide: { az: 16, up: 9, dist: 42, aim: [8, 3], fov: 40 },
-};
-const SWEEP = 9; // s for the camera to travel between views
-
-/** When each view starts: every place opens with its own, and a long stay changes about every 5 minutes. */
-export function shotPlan(trip) {
-  const out = [];
-  trip.route.forEach((key, i) => {
-    const n = Math.max(1, Math.round(trip.each / 300));
-    for (let k = 0; k < n; k++) out.push({ t: i * trip.each + (k * trip.each) / n, shot: PLACES[key].shots[k % PLACES[key].shots.length] });
-  });
-  return out;
-}
+const GIRTH = { pine: 0.24, snowpine: 0.24, tree: 0.42, house: 0.8, rock: 0.6, sheep: 0, tuft: 0 }; // widest reach from the middle, for size 1
 
 export class FlightScene {
-  /** Throws if WebGL2 is missing. opts: { bird (key), flock (birds already with you) } */
-  constructor(canvas, plan, { bird = 'owl', flock = 0 } = {}) {
+  /** Throws if WebGL2 is missing. opts: { bird (key), flock (birds already with you), shot (always this view: the picker) } */
+  constructor(canvas, plan, { bird = 'owl', flock = 0, shot = null } = {}) {
     this.canvas = canvas;
     const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance' });
     if (!gl) throw new Error('WebGL2 is not available');
@@ -400,6 +388,7 @@ export class FlightScene {
     this.plan = plan;
     this.trip = journey(plan.total);
     this.shots = shotPlan(this.trip);
+    this.shot = shot;
     this.wave = arcWave(plan);
     this.kind = BIRDS[bird] ? bird : 'owl';
     this.prog = Object.fromEntries(Object.entries(SRC).map(([k, [v, f]]) => [k, this._program(v, f)]));
@@ -416,7 +405,6 @@ export class FlightScene {
     this.trail = [];
     this.sparks = [];
     this.anchor = null;
-    this.orbit = 0;
     this.scale = Math.min(1.75, window.devicePixelRatio || 1);
     this.slow = 0;
     this.silk = this._stream([[0, 3], [1, 4]], 7, 24000);
@@ -482,6 +470,7 @@ export class FlightScene {
     set3('uSun', this.sun); set3('uSunCol', m.sunCol); set3('uLight', m.light); set3('uShade', m.shade);
     set1('uHaze', m.haze); set1('uTime', this.clock); set1('uNight', m.night); set1('uGlow', this.glow); set1('uPull', Math.min(1.6, this.pull));
     if (u.uVP) gl.uniformMatrix4fv(u.uVP, false, this.vp);
+    if (u['uMark[0]']) gl.uniform4fv(u['uMark[0]'], this.marks);
     return u;
   }
 
@@ -536,28 +525,34 @@ export class FlightScene {
     const { gl, trip } = this;
     const x0 = c * CHUNK;
     const lists = {};
+    const near = []; // what the birds alongside have to tuck in for
     let seed = c * 1000 + 1;
     const rnd = () => hash(seed++, 5);
     const { keyA, keyB, f } = trip.at((x0 + CHUNK / 2) / SPEED);
     for (const [key, share] of [[keyA, 1 - f], [keyB, f]]) {
       if (share < 0.02) continue;
-      for (const [mesh, tries, near, far, small, big, ok, tint = 'tree'] of GROWS[key]) {
+      for (const [mesh, tries, from, to, small, big, ok, tint = 'tree'] of GROWS[key]) {
         const count = Math.floor(tries * share + rnd());
         for (let k = 0; k < count; k++) {
           const x = x0 + rnd() * CHUNK;
-          const d = (near + (far - near) * rnd() ** 1.5) * (rnd() < 0.5 ? -1 : 1);
+          let d = (from + (to - from) * rnd() ** 1.5) * (rnd() < 0.5 ? -1 : 1);
           const [s, rot, shade] = [lerp(small, big, rnd() ** 1.6), rnd() * TAU, 0.86 + 0.28 * rnd()];
+          const girth = GIRTH[mesh] * s;
+          if (girth && Math.abs(d) < 40) d = clearOf(this.shots, x, d, girth, this.shot);
+          if (d == null) continue;
           const z = pathZ(x) + d;
           const y = ground(trip, x, z);
-          if (y < 0.3) continue;
+          const wet = ok === 'wet'; // stands in shallow water
+          if (wet ? y > 0 : y < 0.3) continue;
           const slope = Math.hypot(ground(trip, x + 3, z) - y, ground(trip, x, z + 3) - y) / 3;
-          if (!ok(y, slope, d)) continue;
+          if (!wet && !ok(y, slope, d)) continue;
+          if (girth && Math.abs(d) < 12) near.push({ x, side: Math.sign(d), room: Math.abs(d) - girth });
           const col = mesh === 'house' ? HOUSE : PLACES[key].rgb[tint].map((v) => v * shade);
-          (lists[mesh] ??= []).push(x - x0, y - (mesh === 'sheep' ? 0 : s * 0.05), z, s, ...col, rot);
+          (lists[mesh] ??= []).push(x - x0, (wet ? 0 : y) - (mesh === 'sheep' ? 0 : s * 0.05), z, s, ...col, rot);
         }
       }
     }
-    return Object.entries(lists).map(([mesh, data]) => {
+    const props = Object.entries(lists).map(([mesh, data]) => {
       const pv = gl.createVertexArray();
       gl.bindVertexArray(pv);
       gl.bindBuffer(gl.ARRAY_BUFFER, this.props[mesh].buf);
@@ -567,6 +562,7 @@ export class FlightScene {
       gl.bindVertexArray(null);
       return { vao: pv, buf: ib, count: this.props[mesh].count, n: data.length / 8, small: ['tuft', 'rock', 'sheep'].includes(mesh) };
     });
+    return { props, near };
   }
   _drop(ch) {
     const { gl } = this;
@@ -587,7 +583,7 @@ export class FlightScene {
     const many = missing.length > 4;
     for (const c of many ? missing : missing.slice(0, 1)) this.chunks.set(c, this._chunk(c));
     // What grows on a new strip waits for the next frame, so neither frame runs long.
-    for (const ch of this.chunks.values()) if (!ch.props && (many || !missing.length)) { ch.props = this._grow(ch.c); if (!many) break; }
+    for (const ch of this.chunks.values()) if (!ch.props && (many || !missing.length)) { Object.assign(ch, this._grow(ch.c)); if (!many) break; }
   }
 
   // ---- birds -------------------------------------------------------------------------------------------------
@@ -666,23 +662,11 @@ export class FlightScene {
   }
 
   // ---- camera -------------------------------------------------------------------------------------------------
-  _shotAt(el, calm) {
-    let k = this.shots.length - 1;
-    while (k > 0 && this.shots[k].t - SWEEP / 2 > el) k--;
-    const to = SHOTS[this.shots[k].shot];
-    const from = k ? SHOTS[this.shots[k - 1].shot] : to;
-    const x = clamp((el - (this.shots[k].t - SWEEP / 2)) / SWEEP);
-    const t = x * x * x * (x * (6 * x - 15) + 10);
-    const between = (a, b, q) => ({ az: lerp(a.az, b.az, q), up: lerp(a.up, b.up, q), dist: lerp(a.dist, b.dist, q), aim: [lerp(a.aim[0], b.aim[0], q), lerp(a.aim[1], b.aim[1], q)], fov: lerp(a.fov, b.fov, q), follow: lerp(a.follow || 0, b.follow || 0, q) });
-    return between(between(from, to, t), SHOTS.wide, calm);
-  }
-
   /**
    * One frame. el: session time (s), which also places the bird in the world. dt: real seconds since the last frame.
-   * force: live kg. frozen: session paused, so the bird hovers and the camera circles. calm: 0–1 towards the wide view (long rests).
-   * shot overrides the camera (previews).
+   * force: live kg. frozen: session paused, so the bird hovers and the camera sways. calm: 0–1 towards the wide view (long rests).
    */
-  render({ el, dt, force, target, frozen = false, calm = 0, shot = null }) {
+  render({ el, dt, force, target, frozen = false, calm = 0 }) {
     const { gl, trip } = this;
     if (gl.isContextLost()) return;
     dt = clamp(dt, 0, 0.25);
@@ -694,8 +678,10 @@ export class FlightScene {
     const over = smooth(1.15, 1.7, this.pull);
     this.flight = frozen ? { h: this.flight.h, v: 0 } : arcFlight(this.flight, force, target, this.plan.protocol, dt);
     // Mostly the smooth climb, plus a little that answers the scale at once.
-    // Paused: everyone stays at the height they were.
-    const height = frozen && this.height != null ? this.height : Math.max(-0.08, this.flight.h + 0.12 * (Math.min(1.7, pull) - this.flight.h));
+    const wants = Math.max(-0.08, this.flight.h + 0.12 * (Math.min(1.7, pull) - this.flight.h));
+    // Paused: everyone stays at the height they were, and eases back into the flight afterwards.
+    this.kept = frozen && this.height != null ? this.height - wants : (this.kept || 0) * Math.exp(-dt / 0.6);
+    const height = wants + this.kept;
     this.height = height;
     this.held = (this.held || 0) + ((frozen ? 1 : 0) - (this.held || 0)) * ease(dt, 0.8);
     this.calm = (this.calm ?? calm) + (calm - (this.calm ?? calm)) * ease(dt, 2.2);
@@ -712,38 +698,42 @@ export class FlightScene {
     this.surge = (this.surge || 0) + ((frozen ? 0 : 2.6 * (Math.min(1.6, pull) - 0.35)) - (this.surge || 0)) * ease(dt, 0.55);
     const wob = (k, q) => Math.sin(this.clock * k + q);
     const bx = px + this.surge;
-    const by = pathFloor(trip, px) + height * CLIMB + 0.16 * wob(0.9, 0) + over * 0.16 * wob(19, 1);
-    const bend = pathZ(px + 14) - 2 * pathZ(px) + pathZ(px - 14);
+    const by = pathFloor(trip, px) + height * CLIMB + 0.14 * wob(0.9, 0) + over * 0.16 * wob(19, 1);
+    const bend = pathZ(px + 12) - 2 * pathZ(px) + pathZ(px - 12);
     const bz = pathZ(px) + 0.5 * wob(0.37, 2);
-    const yaw = Math.atan2(pathZ(px + 9) - pathZ(px - 9), 18);
-    const wantPitch = frozen ? 0.12 : clamp(Math.atan2(this.flight.v * CLIMB, SPEED) * 1.35 + 0.1 * Math.min(1.4, pull) - 0.05, -0.55, 0.6);
+    const yaw = Math.atan2(pathZ(px + 7) - pathZ(px - 7), 14);
+    const wantPitch = frozen ? 0.12 : clamp(Math.atan2(this.flight.v * CLIMB, SPEED) * 2.6 + 0.1 * Math.min(1.4, pull) - 0.05, -0.55, 0.6);
     this.pitch = (this.pitch ?? 0) + (wantPitch - (this.pitch ?? 0)) * ease(dt, 0.22);
     const roll = clamp(bend * 0.13, -0.6, 0.6) + 0.05 * wob(0.7, 1) + over * 0.05 * wob(23, 0);
 
     // The camera hangs near the bird but follows its climb only in part, so rising looks like rising.
     const base = pathFloor(trip, px);
-    const S = shot ? SHOTS[shot] : this._shotAt(el, smooth(0, 1, this.calm));
-    const goal = [px + this.surge * (S.follow || 0), lerp(base + CLIMB * (0.2 + 0.66 * height), by, S.follow || 0), pathZ(px)];
+    const S = viewAt(this.shots, el, smooth(0, 1, this.calm), this.shot);
+    const goal = [px + this.surge * S.follow, lerp(base + CLIMB * (0.2 + 0.6 * height), by, S.follow), pathZ(px + 5)]; // looks a little ahead through the weave
     if (!this.anchor || Math.abs(goal[0] - this.anchor[0]) > 60) this.anchor = goal;
-    this.anchor = [goal[0], this.anchor[1] + (goal[1] - this.anchor[1]) * ease(dt, 0.5), this.anchor[2] + (goal[2] - this.anchor[2]) * ease(dt, 0.4)];
+    this.anchor = [goal[0], this.anchor[1] + (goal[1] - this.anchor[1]) * ease(dt, 0.5), this.anchor[2] + (goal[2] - this.anchor[2]) * ease(dt, 0.45)];
     const aspect = this.canvas.width / this.canvas.height;
     const tall = aspect < 1 ? 1.25 : 1;
-    this.orbit = frozen ? this.orbit + dt * 5 : this.orbit * Math.exp(-dt / 1.6);
-    if (this.orbit > 180) this.orbit -= 360;
-    const a = ((S.az + 5 * Math.sin(this.clock * 0.07) + this.orbit) * Math.PI) / 180 - yaw;
-    const e = ((S.up + 2 * Math.sin(this.clock * 0.053 + 1)) * Math.PI) / 180;
-    const [fx, fz] = [Math.cos(yaw), Math.sin(yaw)];
-    const aimF = S.aim[0] * (this.orbit ? Math.cos((this.orbit * Math.PI) / 180) : 1) * (aspect < 1 ? 0.35 : 1);
+    // Paused: the view keeps breathing, but stays out of the trees.
+    this.sway = (this.sway || 0) + (frozen ? dt : 0);
+    const V = { ...S, az: S.az + 9 * this.held * Math.sin(this.sway * 0.3), up: S.up + 7 * this.held, dist: S.dist * tall };
+    const turn = heading(px);
+    const [cx, cz] = hang(V, px);
+    this.behind = Math.max(0, -cx / V.dist); // 1: seen from right behind
+    this.across = cz / V.dist; // 1: seen from the right, -1: from the left, 0: from behind or ahead
+    const [fx, fz] = [Math.cos(turn), Math.sin(turn)];
+    const aimF = S.aim[0] * (aspect < 1 ? 0.35 : 1);
     const aim = [this.anchor[0] + fx * aimF, this.anchor[1] + S.aim[1], this.anchor[2] + fz * aimF];
-    const dist = S.dist * tall;
-    const cam = [this.anchor[0] - Math.sin(a) * Math.cos(e) * dist, this.anchor[1] + Math.sin(e) * dist, this.anchor[2] + Math.cos(a) * Math.cos(e) * dist];
-    cam[1] = Math.max(cam[1], Math.max(0, ground(trip, cam[0], cam[2]), ground(trip, cam[0] + 5, cam[2])) + 2.2);
+    const cam = [this.anchor[0] + cx, this.anchor[1] + Math.sin((V.up * Math.PI) / 180) * V.dist, this.anchor[2] + cz];
+    cam[1] = Math.max(cam[1], Math.max(0, ground(trip, cam[0], cam[2]), ground(trip, cam[0] + 5, cam[2])) + 1.5);
     this.cam = cam;
     this._view(cam, aim, S.fov * (1 + 0.012 * this.surge) * (aspect < 1 ? 1.2 : 1), aspect);
+    const was = this.bird;
     this.bird = [bx, by, bz];
 
     // Where the bird has been, for the silk and for the birds behind.
     const tr = this.trail;
+    if (frozen && was) for (const q of tr) { q.x += bx - was[0]; q.y += by - was[1]; q.z += bz - was[2]; } // hovering: the line you drew drifts with you
     if (tr.length && (tr[tr.length - 1].el > el + 0.01 || el - tr[tr.length - 1].el > 3)) tr.length = 0;
     if (!tr.length || el > tr[tr.length - 1].el) tr.push({ el, x: bx, y: by, z: bz, pull, h: height, roll, pitch: this.pitch, yaw });
     while (tr.length > 2 && tr[0].el < el - 7) tr.shift();
@@ -756,7 +746,13 @@ export class FlightScene {
     let u = this._use('bird');
     const rel = (p) => [p[0] - cam[0], p[1] - cam[1], p[2] - cam[2]];
     this._bird(u, this.lead, frozen ? 0.42 : pull, rel(this.bird), { pitch: this.pitch, roll, yaw, size: 2.05 }, dt);
-    this._company(u, el, rel, dt, frozen);
+    // Everyone's soft shadow on what is right below: the nearer the ground, the smaller and darker.
+    const marks = new Float32Array(32);
+    [this.bird, ...this._company(u, el, rel, dt, frozen)].slice(0, 8).forEach((p, i) => {
+      const up = Math.max(0.5, p[1] - Math.max(0, ground(trip, p[0], p[2])));
+      marks.set([p[0] - cam[0], p[2] - cam[2], (i ? 0.9 : 1.25) + 0.12 * up, (0.5 - 0.2 * m.night) / (1 + 0.16 * up)], i * 4);
+    });
+    this.marks = marks;
     u = this._use('land');
     for (const ch of this.chunks.values()) {
       if (!this._seen(ch.c)) continue;
@@ -845,20 +841,37 @@ export class FlightScene {
     out.x -= Math.max(0, a.el - t) * SPEED; // before the trail starts: straight back
     return out;
   }
-  /** The others fly your line a moment later, so your pull runs back through them. */
+  /** 0-1: how far the birds alongside can spread at x before they'd clip a branch. */
+  _room(x) {
+    let room = 1;
+    for (let c = Math.floor((x - 24) / CHUNK); c <= Math.floor((x + 24) / CHUNK); c++) for (const t of this.chunks.get(c)?.near || []) room = Math.min(room, (t.room - 1.1 + (Math.max(0, Math.abs(t.x - x) - 3) / 7) ** 2) / WIDE);
+    return clamp(room, 0.4, 1);
+  }
+  /** The others fly your line a moment later, so your pull runs back through them. They tuck in where the trees are close. */
   _company(u, el, rel, dt, frozen) {
     let k = 0;
+    const spots = [];
     for (const b of this.company) {
       if (b.born == null) continue;
       const side = k % 2 ? 1 : -1;
       const rank = Math.floor(k / 2) + 1;
       k++;
       const inn = smooth(0, 6, this.clock - b.born);
-      const s = this._back(el, 0.1 + rank * 0.15);
+      // Those between you and the camera drop back and slide in behind you, so they don't hide your bird.
+      const front = Math.max(0, side * this.across);
+      const s = this._back(el, (0.08 + rank * 0.11 + 0.14 * Math.abs(this.across) + (0.2 + 0.05 * rank) * front) * (1 - 0.5 * this.behind));
+      b.room = (b.room ?? 1) + (this._room(s.x + 5) - (b.room ?? 1)) * ease(dt, 0.35);
       const w = (q, r) => Math.sin(this.clock * q + b.seed * r);
-      const p = [s.x - 0.5 * w(0.5, 2) - (1 - inn) * 45, lerp(s.y, this.bird[1], this.held) + 0.55 * w(0.8, 1.9) + rank * 0.25 - (1 - inn) * 4, s.z + side * (2.7 + rank * 1.5) + 0.5 * w(0.43, 3.1) + side * (1 - inn) * 16];
-      this._bird(u, b, frozen ? 0.4 : Math.max(s.pull, (1 - inn) * 0.9), rel(p), { pitch: s.pitch, roll: s.roll + 0.06 * w(0.6, 1), yaw: s.yaw, size: 1.55, fade: 0.05 + 0.6 * (1 - inn) ** 3 }, dt);
+      const p = [s.x - 0.4 * w(0.5, 2) - (1 - inn) * 30, lerp(s.y, this.bird[1], this.held) + 0.35 * w(0.8, 1.9) + rank * 0.25 + (1 - b.room) * 0.5 * (rank % 2 ? 1 : 2) + (1 - inn) * 5, s.z + side * (WIDE - 3.3 + rank * 0.95) * (1 - 1.45 * front) * b.room + 0.25 * w(0.43, 3.1) + side * (1 - inn) * 2];
+      // Nobody flies into the camera.
+      const off = rel(p);
+      const near = Math.hypot(...off);
+      const push = (near ** 4 + 5 ** 4) ** 0.25 / Math.max(0.1, near) - 1;
+      for (let i = 0; i < 3; i++) p[i] += off[i] * push * (i === 1 ? 0.3 : 1);
+      spots.push(p);
+      this._bird(u, b, frozen ? 0.4 : Math.max(s.pull, (1 - inn) * 0.9), rel(p), { pitch: s.pitch, roll: s.roll + 0.06 * w(0.6, 1), yaw: s.yaw, size: 1.4, fade: 0.05 + 0.6 * (1 - inn) ** 3 }, dt);
     }
+    return spots;
   }
 
   // ---- the wind you make ------------------------------------------------------------------------------------------
@@ -929,7 +942,7 @@ export class FlightScene {
     }
     if (!frozen && this.nextLight != null && first > this.nextLight && first - this.nextLight < 4) {
       const p = at(this.nextLight);
-      if (Math.abs(p[1] - this.bird[1]) < 3.2) for (let q = 0; q < 9; q++) this.sparks.push({ p: [this.bird[0] + 1, this.bird[1], this.bird[2]], v: [SPEED * 0.75 + 5 * (hash(q + first, 1) - 0.5), 5 * (hash(q + first, 2) - 0.4), 6 * (hash(q + first, 3) - 0.5)], t: 0 });
+      if (Math.abs(p[1] - this.bird[1]) < 2) for (let q = 0; q < 9; q++) this.sparks.push({ p: [this.bird[0] + 1, this.bird[1], this.bird[2]], v: [SPEED * 0.75 + 5 * (hash(q + first, 1) - 0.5), 5 * (hash(q + first, 2) - 0.4), 6 * (hash(q + first, 3) - 0.5)], t: 0 });
     }
     this.nextLight = first;
     this.sparks = this.sparks.filter((s) => (s.t += dt) < 1.1);

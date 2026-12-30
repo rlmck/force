@@ -46,7 +46,7 @@ export function birdPicker(onChange) {
     el.classList.toggle('plain', plain || broken);
     if (plain || broken) return;
     try {
-      scene ??= new FlightScene(canvas, plan, { bird: key });
+      scene ??= new FlightScene(canvas, plan, { bird: key, shot: 'portrait' });
     } catch { broken = true; el.classList.add('plain'); return; }
     scene.setBird(key);
     el0 = (scene.trip.route.indexOf(HOME[key]) + 0.35) * scene.trip.each;
@@ -62,7 +62,7 @@ export function birdPicker(onChange) {
     const live = Math.max(0, source.value ?? 0);
     const target = settings.arcOptions().target;
     const beat = el0 % 10;
-    scene.render({ el: el0, dt, force: live > 0.3 ? live : beat < 5 ? target * 0.9 : 0, target, shot: 'portrait' });
+    scene.render({ el: el0, dt, force: live > 0.3 ? live : beat < 5 ? target * 0.9 : 0, target });
   };
   show();
   frame();
@@ -102,6 +102,10 @@ export function flightView(view, { run, readout, buttons, onLost }) {
   const fill = h('i');
   const meter = h('div', { class: 'fl-meter' }, fill, h('u', { style: `left:${o.countPct / METER * 100}%` }), h('s', { style: `left:${100 / METER * 100}%` }));
   const tally = h('span');
+  // How far through the session: a small bird on a thin line, a dot where each new place begins, a tick where the hands swap.
+  const soFar = h('i');
+  const marker = h('b', {}, h('svg:svg', { viewBox: '0 0 24 12', 'aria-hidden': 'true' }, h('svg:path', { d: 'M1 3.6C5 .8 9 1.6 12 6.2 15 1.6 19 .8 23 3.6 19 3.4 15.6 5.4 12 11 8.4 5.4 5 3.4 1 3.6Z' })));
+  const way = h('div', { class: 'fl-way', role: 'progressbar', 'aria-label': 'Session progress', 'aria-valuemin': 0, 'aria-valuemax': 100 }, h('div', {}, soFar));
   const soundBtn = h('button', { class: 'btn fl-sound', type: 'button', onclick: () => { settings.setArc('music', !musicOn()); label(); } });
   const musicOn = () => settings.get('arc')?.music !== false;
   const label = () => soundBtn.replaceChildren(musicOn() ? 'Sound on' : 'Sound off');
@@ -116,7 +120,12 @@ export function flightView(view, { run, readout, buttons, onLost }) {
     story,
     h('div', { class: 'fl-bottom' },
       h('div', { class: 'fl-force' }, h('div', { class: 'fl-num' }, num, h('small', {}, ` ${unit()}`), tally), meter),
-      buttons.skip, buttons.end, buttons.link, soundBtn, buttons.tare, buttons.pause));
+      way, buttons.skip, buttons.end, buttons.link, soundBtn, buttons.tare, buttons.pause));
+
+  const line = way.firstChild;
+  scene.trip.route.slice(1).forEach((_, i) => line.append(h('u', { style: `left:${(i + 1) / scene.trip.route.length * 100}%` })));
+  plan.blocks.slice(1).forEach((b, i) => { if (plan.blocks[i].hand !== b.hand) line.append(h('s', { style: `left:${(plan.blocks[i].end + b.start) / 2 / plan.total * 100}%` })); });
+  line.append(marker);
 
   // A line of the story: the place when you reach it, or a bird that joins you.
   let storyUntil = 0;
@@ -145,6 +154,7 @@ export function flightView(view, { run, readout, buttons, onLost }) {
   let bar = { h: 0, v: 0 }; // the live force, smoothed for the eye
   let shown = 0; // the number on screen
   let numbered = 0;
+  let gone = -1; // progress shown, in tenths of a percent
   const frame = (stamp) => {
     raf = requestAnimationFrame(frame);
     const r = readout();
@@ -199,6 +209,13 @@ export function flightView(view, { run, readout, buttons, onLost }) {
     fill.style.transform = `scaleX(${Math.min(1, (bar.h / o.target) / (METER / 100)).toFixed(4)})`;
     meter.classList.toggle('in', bar.h >= (o.target * o.countPct) / 100);
     meter.classList.toggle('high', bar.h > (o.target * o.heavyPct) / 100);
+    const done = Math.round(1000 * Math.min(1, Math.max(0, r.el) / plan.total));
+    if (done !== gone) {
+      gone = done;
+      soFar.style.transform = `scaleX(${done / 1000})`;
+      marker.style.left = `${done / 10}%`;
+      way.setAttribute('aria-valuenow', Math.round(done / 10));
+    }
     tally.textContent = `of ${forceU(o.target)} · ${run.counted}/${plan.pulls} pulls`;
     view.classList.toggle('held', r.paused && !r.lead);
     buttons.update(r);

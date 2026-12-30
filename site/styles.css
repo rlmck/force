@@ -777,7 +777,7 @@ textarea.field { resize: vertical; min-height: 80px; font: inherit; }
 .fl-story b { display: block; font: 600 30px/1.1 var(--font-display); }
 .fl-story span { font-size: 16px; }
 .arc-flight > .fl-bottom { position: absolute; inset: auto 0 0; display: flex; align-items: flex-end; gap: 8px; padding: 0 calc(env(safe-area-inset-right) + 18px) calc(env(safe-area-inset-bottom) + 14px) calc(env(safe-area-inset-left) + 22px); }
-.fl-force { flex: 1; min-width: 0; max-width: 360px; margin-right: auto; }
+.fl-force { flex: 1.3; min-width: 226px; max-width: 360px; margin-right: auto; }
 .fl-num { white-space: nowrap; }
 .fl-num b { display: inline-block; min-width: 1.35em; font: 700 40px/1 var(--font-display); font-variant-numeric: tabular-nums; }
 .fl-num span { margin-left: 12px; font-size: 14px; }
@@ -787,11 +787,19 @@ textarea.field { resize: vertical; min-height: 80px; font: inherit; }
 .fl-meter.high i { background: #ffc46b; opacity: 1; }
 .fl-meter u, .fl-meter s { position: absolute; top: -3px; width: 2px; height: 12px; border-radius: 1px; background: rgba(255, 255, 255, 0.6); }
 .fl-meter s { top: -5px; width: 3px; height: 16px; background: #fff; }
+.fl-way { flex: 1; min-width: 0; max-width: 320px; height: 44px; margin: 0 12px 0 16px; display: flex; align-items: center; opacity: 0.8; }
+.fl-way div { position: relative; flex: 1; height: 2px; border-radius: 1px; background: rgba(255, 255, 255, 0.32); }
+.fl-way i { position: absolute; inset: 0; border-radius: 1px; background: #fff; transform-origin: left; transform: scaleX(0); }
+.fl-way u { position: absolute; top: -1px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: #fff; }
+.fl-way s { position: absolute; top: -4px; width: 2px; height: 10px; margin-left: -1px; border-radius: 1px; background: #fff; }
+.fl-way b { position: absolute; left: 0; bottom: 3px; width: 22px; margin-left: -11px; line-height: 0; }
+.fl-way svg { width: 100%; fill: #fff; filter: drop-shadow(0 1px 2px rgba(8, 10, 24, 0.5)); }
 .fl-bottom .btn { min-height: 44px; min-width: 0; padding: 0 14px; font-size: 14px; color: #fff; background: rgba(10, 13, 30, 0.34); border-color: rgba(255, 255, 255, 0.22); text-shadow: none; }
 .fl-bottom .btn.primary { min-width: 120px; background: #fff; border-color: #fff; color: #10142a; }
 .fl-bottom .btn.primary:disabled { background: rgba(10, 13, 30, 0.5); border-color: rgba(255, 255, 255, 0.2); color: rgba(255, 255, 255, 0.55); }
 @media (orientation: portrait) {
   .arc-flight > .fl-bottom { flex-wrap: wrap; }
   .fl-force { flex: 1 0 100%; max-width: none; margin-bottom: 8px; }
-  .arc-flight > .fl-story { bottom: 24%; max-width: 80%; }
+  .fl-way { flex: 1 0 100%; max-width: none; height: 20px; margin: 0 0 8px; }
+  .arc-flight > .fl-story { bottom: 32%; max-width: 80%; }
 }

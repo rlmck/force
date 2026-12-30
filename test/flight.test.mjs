@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { arcPlan, arcLift, arcFlight, arcWave, glideStep, arcSpeeds, followForce } from '../site/js/core.js';
-import { PLACES, SPEED, CLIMB, journey, ground, pathFloor, pathZ } from '../site/js/flight/places.js';
+import { PLACES, SPEED, CLIMB, SHOTS, journey, ground, pathFloor, pathZ, shotPlan, viewAt, hang, clearOf } from '../site/js/flight/places.js';
 import { BIRDS, BIRD_KEYS, birdMesh } from '../site/js/flight/birds.js';
 
 test('lift follows the pull: nothing at rest, 1 on target, a little more when too hard', () => {
@@ -70,6 +70,40 @@ test('the bird always has room below it', () => {
       for (const side of [-2, 0, 2]) assert.ok(low - Math.max(0, ground(j, x, pathZ(x) + side)) > 1, `${total} s, x ${x}`);
     }
   }
+});
+
+test('the camera keeps drifting round, but slowly and without a jump', () => {
+  const j = journey(1200);
+  const shots = shotPlan(j);
+  assert.ok(shots.every((s) => SHOTS[s.shot]));
+  let last = viewAt(shots, 0);
+  for (let t = 0.1; t <= 1200; t += 0.1) {
+    const v = viewAt(shots, t);
+    assert.ok(Math.abs(v.az - last.az) < 3 && Math.abs(v.dist - last.dist) < 0.2, `at ${t}`);
+    last = v;
+  }
+  const inside = Array.from({ length: 120 }, (_, i) => viewAt(shots, 40 + i).az); // two minutes in the first place
+  assert.ok(Math.max(...inside) - Math.min(...inside) > 25, 'the view changes within a place');
+});
+
+test('trees stand close, but never in the way of the bird or the camera', () => {
+  const j = journey(1200);
+  const shots = shotPlan(j);
+  let close = 0;
+  for (let x = 200; x < 17500; x += 37) {
+    for (const d of [-12, -5, 5, 12]) {
+      const out = clearOf(shots, x, d, 2.5);
+      if (out == null) continue;
+      assert.equal(Math.sign(out), Math.sign(d));
+      assert.ok(Math.abs(out) - 2.5 >= 3.39, 'room for the bird');
+      if (Math.abs(out) < 7) close++;
+      for (let el = x / SPEED - 1.5; el < x / SPEED + 1.5; el += 0.05) {
+        const [cx, cz] = hang(viewAt(shots, el), el * SPEED);
+        assert.ok(Math.hypot(el * SPEED + cx - x, pathZ(el * SPEED) + cz - pathZ(x) - out) > 2.5 + 1, `camera at ${el}`);
+      }
+    }
+  }
+  assert.ok(close > 300, `only ${close} close by`);
 });
 
 test('every bird has a name, a clean mesh and two wings', () => {
