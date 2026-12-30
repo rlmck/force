@@ -10,6 +10,7 @@ import { mountHistory, mountResult, mountSession } from './screens/history.js';
 import { mountSettings, mountDebug, mountSetup } from './screens/settings.js';
 import { mountTrain } from './screens/train.js';
 import { mountStrength, mountStrengthSession, strengthRunning, recoverStrength } from './screens/strength.js';
+import { mountArc, mountArcSession, arcRunning, recoverArc } from './screens/arc.js';
 
 const main = document.getElementById('main');
 const tabbar = document.getElementById('tabbar');
@@ -121,6 +122,11 @@ function route() {
     toast('Strength session running. Finish it, or hold Stop to end the set.');
     return;
   }
+  if (arcRunning() && name !== 'arc') {
+    history.replaceState(null, '', '#arc');
+    toast('ARC session running. Pause it to finish.');
+    return;
+  }
   if (current === location.hash) return;
   current = location.hash;
   cleanup?.();
@@ -129,9 +135,9 @@ function route() {
   main.replaceChildren();
   main.scrollTop = 0;
   window.scrollTo(0, 0);
-  const tab = { warmup: 'train', cf: 'train', rehab: 'train', strength: 'train', result: 'history', session: 'history', 'rehab-session': 'history', 'strength-session': 'history', debug: 'settings', setup: 'settings' }[name] || name;
+  const tab = { warmup: 'train', cf: 'train', arc: 'train', rehab: 'train', strength: 'train', result: 'history', session: 'history', 'rehab-session': 'history', 'arc-session': 'history', 'strength-session': 'history', debug: 'settings', setup: 'settings' }[name] || name;
   tabbar.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t.dataset.tab === tab));
-  const screens = { train: mountTrain, warmup: mountWarmup, pull: mountPull, cf: mountCF, rehab: mountRehab, 'rehab-session': mountRehabSession, strength: mountStrength, 'strength-session': mountStrengthSession, history: mountHistory, settings: mountSettings, result: mountResult, session: mountSession, debug: mountDebug, setup: mountSetup };
+  const screens = { train: mountTrain, warmup: mountWarmup, pull: mountPull, cf: mountCF, arc: mountArc, 'arc-session': mountArcSession, rehab: mountRehab, 'rehab-session': mountRehabSession, strength: mountStrength, 'strength-session': mountStrengthSession, history: mountHistory, settings: mountSettings, result: mountResult, session: mountSession, debug: mountDebug, setup: mountSetup };
   const mount = screens[name] || mountPull;
   const view = h('section', { class: `screen screen-${name}` });
   main.append(view);
@@ -143,7 +149,7 @@ window.addEventListener('hashchange', route);
 // The history stack is kept at [base, screen]: in-app moves replace the screen entry (nav() in ui.js, and tab and
 // link clicks below). Android back pops to base; we put the screen entry back and go to its parent instead.
 // On Pull (the top) back leaves the app.
-const PARENT = { train: '#pull', history: '#pull', settings: '#pull', warmup: '#train', cf: '#train', rehab: '#train', strength: '#train', result: '#history', session: '#history', 'rehab-session': '#history', 'strength-session': '#history', debug: '#settings', setup: '#settings' };
+const PARENT = { train: '#pull', history: '#pull', settings: '#pull', warmup: '#train', cf: '#train', arc: '#train', rehab: '#train', strength: '#train', result: '#history', session: '#history', 'rehab-session': '#history', 'arc-session': '#history', 'strength-session': '#history', debug: '#settings', setup: '#settings' };
 function parentOf(hash) {
   const [name, arg] = (hash || '#pull').slice(1).split('/');
   if ((name === 'rehab' || name === 'strength') && arg) return `#${name}`; // block page, new block, finished run → mode home
@@ -167,6 +173,42 @@ window.addEventListener('popstate', (e) => {
   if (backHook.fn?.()) return;
   if (up) nav(up);
 });
+
+// ---- new versions ------------------------------------------------------------------------------
+// An installed app can sit in memory for days, so look for a new version on every return and every few minutes.
+// The new service worker caches the whole release before it takes over; then we reload so every file is from it.
+// Never during a session, and with the scale connected we ask first, because a reload drops the connection.
+function keepFresh() {
+  const sw = navigator.serviceWorker;
+  const hadOne = !!sw.controller; // the first install is not an update
+  let ready = false;
+  let asked = false;
+  const busy = () => cfRunning() || warmupRunning() || rehabRunning() || strengthRunning() || arcRunning();
+  const apply = async () => {
+    if (!ready || busy()) return;
+    if (source.mode === 'ble') {
+      if (asked) return;
+      asked = true;
+      const go = await sheet({ title: 'New version ready', body: 'Load it now? The scale reconnects afterwards.', buttons: [{ label: 'Later', value: false }, { label: 'Load it', value: true, kind: 'primary' }] });
+      if (!go || busy()) return;
+    }
+    location.reload();
+  };
+  sw.addEventListener('controllerchange', () => {
+    if (!hadOne) return;
+    ready = true;
+    apply();
+  });
+  sw.register('./sw.js', { updateViaCache: 'none' }).then((reg) => {
+    const look = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (ready) apply();
+      else if (!busy()) reg.update().catch(() => {});
+    };
+    document.addEventListener('visibilitychange', () => { asked = false; look(); });
+    setInterval(look, 120000);
+  }).catch(() => {});
+}
 
 // ---- boot --------------------------------------------------------------------------------------
 async function boot() {
@@ -192,9 +234,10 @@ async function boot() {
   await recoverInterrupted();
   await recoverRehab();
   await recoverStrength();
+  await recoverArc();
 
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    keepFresh();
   }
 }
 boot();

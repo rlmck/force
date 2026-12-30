@@ -1,5 +1,5 @@
 // Settings (localStorage) and records (IndexedDB).
-import { APP_VERSION, CF_DEFAULTS, rehabOptions, warmupOptions, strengthOptions } from './core.js';
+import { APP_VERSION, CF_DEFAULTS, rehabOptions, warmupOptions, strengthOptions, arcOptions } from './core.js';
 
 const DEFAULTS = {
   units: 'kg',
@@ -17,6 +17,7 @@ const DEFAULTS = {
   strength: {}, // overrides for STRENGTH_INFERRED
   warmupGrip: 'half', // key of WARMUP_GRIPS
   warmup: {}, // overrides for WARMUP_INFERRED (pull and rest length)
+  arc: {}, // last used ARC setup (arcOptions)
 };
 const KEY = 'force.settings';
 
@@ -41,6 +42,10 @@ export const settings = (() => {
     strengthOptions: () => strengthOptions(data.strength || {}),
     setStrength(k, v) {
       this.set('strength', { ...(data.strength || {}), [k]: v });
+    },
+    arcOptions: () => arcOptions(data.arc || {}),
+    setArc(k, v) {
+      this.set('arc', { ...(data.arc || {}), [k]: v });
     },
     warmupOptions: () => warmupOptions(data.warmup || {}),
     setWarmup(k, v) {

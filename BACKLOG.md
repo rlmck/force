@@ -17,7 +17,7 @@ Known issues, open questions and checks still to do. Newest at the top of each s
 
 From README → "First session with the real scale" and PROTOCOL.md:
 
-- [ ] Advert rate, jitter, longest gap and repeat % (idle and pulling)
+- [ ] Advert rate (Ross reports about 6 Hz, dipping to 5.5), jitter, longest gap and repeat % (idle and pulling)
 - [ ] Smoothing or lag inside the scale
 - [ ] Peak accuracy against a known weight, and Reset behaviour
 - [ ] Auto-sleep timeout, and whether adverts resume without reconnecting

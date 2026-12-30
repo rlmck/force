@@ -1,4 +1,4 @@
-import { analyzeCF, recordsToCSV, APP_VERSION, QUALITY_RULES, asymmetry } from '../core.js';
+import { analyzeArc, analyzeCF, recordsToCSV, APP_VERSION, QUALITY_RULES, asymmetry } from '../core.js';
 import { settings, db } from '../store.js';
 import { h, icon, force, forceU, unit, pct, dateTime, toast, confirmSheet, infoButton, drawRepChart, drawTrace, shareFile, sparkline, nav } from '../ui.js';
 
@@ -26,7 +26,7 @@ export function mountHistory(view) {
       if (!Array.isArray(recs)) throw new Error('No records in this file.');
       let n = 0;
       for (const r of recs) {
-        if (!r?.id || !['cf', 'pulls', 'rehab-block', 'rehab-session', 'strength-block', 'strength-session', 'strength-test'].includes(r.type)) continue;
+        if (!r?.id || !['cf', 'pulls', 'rehab-block', 'rehab-session', 'strength-block', 'strength-session', 'strength-test', 'arc'].includes(r.type)) continue;
         await db.put(r);
         n++;
       }
@@ -51,7 +51,7 @@ export function mountHistory(view) {
   async function render() {
     const recs = (await db.all()).filter((r) => r.type !== 'rehab-block' && r.type !== 'strength-block'); // blocks live on their own screens
     if (!recs.length) {
-      list.replaceChildren(h('div', { class: 'empty-state' }, h('p', {}, 'Nothing saved yet.'), h('p', { class: 'muted' }, 'Pulls, CF tests, strength and rehab sessions are saved on this phone as you go.'), h('a', { class: 'btn primary', href: '#pull' }, 'Start pulling')));
+      list.replaceChildren(h('div', { class: 'empty-state' }, h('p', {}, 'Nothing saved yet.'), h('p', { class: 'muted' }, 'Pulls, CF tests, ARC, strength and rehab sessions are saved on this phone as you go.'), h('a', { class: 'btn primary', href: '#pull' }, 'Start pulling')));
       return;
     }
     let lastDay = '';
@@ -62,7 +62,7 @@ export function mountHistory(view) {
         items.push(h('h3', { class: 'day' }, day));
         lastDay = day;
       }
-      items.push(r.type === 'cf' ? cfItem(r) : r.type === 'rehab-session' ? rehabItem(r) : r.type === 'strength-session' || r.type === 'strength-test' ? strengthItem(r) : pullsItem(r));
+      items.push(r.type === 'cf' ? cfItem(r) : r.type === 'rehab-session' ? rehabItem(r) : r.type === 'strength-session' || r.type === 'strength-test' ? strengthItem(r) : r.type === 'arc' ? arcItem(r) : pullsItem(r));
     }
     list.replaceChildren(...items);
   }
@@ -112,6 +112,17 @@ function strengthItem(r) {
       : h('div', { class: 'h-value' }, h('span', {}, `${hit}/${planned}`), h('span', { class: 'muted small' }, 'pulls')));
 }
 
+function arcItem(r) {
+  const a = analyzeArc(r.samples || [], r.options, r.elapsed);
+  const time = new Date(r.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return h('a', { class: 'h-item', href: `#arc-session/${r.id}` },
+    h('div', { class: 'h-kind arc' }, 'ARC'),
+    h('div', { class: 'h-main' },
+      h('div', { class: 'h-title' }, 'ARC endurance', a.complete ? null : h('span', { class: 'tag warn' }, 'Ended early')),
+      h('div', { class: 'h-sub' }, `${time}, ${Math.round((r.elapsed || 0) / 60)} min at ${forceU(r.options?.target)}`)),
+    h('div', { class: 'h-value' }, h('span', {}, `${a.counted}/${a.planned}`), h('span', { class: 'muted small' }, 'pulls')));
+}
+
 function pullsItem(r) {
   const names = [...new Set(r.pulls.map((p) => p.name || 'Unnamed'))];
   const best = Math.max(...r.pulls.map((p) => p.peak));
@@ -136,7 +147,7 @@ async function deleteRecord(r) {
 export function mountSession(view, id) {
   db.get(id).then((r) => {
     if (!r) return view.append(h('p', { class: 'empty' }, 'This record no longer exists.'));
-    if (r.type !== 'pulls') return nav(r.type === 'rehab-session' ? `#rehab-session/${id}` : r.type === 'strength-session' || r.type === 'strength-test' ? `#strength-session/${id}` : `#result/${id}`);
+    if (r.type !== 'pulls') return nav(r.type === 'arc' ? `#arc-session/${id}` : r.type === 'rehab-session' ? `#rehab-session/${id}` : r.type === 'strength-session' || r.type === 'strength-test' ? `#strength-session/${id}` : `#result/${id}`);
     const max = Math.max(...r.pulls.map((p) => p.peak));
     const byName = new Map();
     for (const p of r.pulls) {
@@ -183,6 +194,7 @@ export function mountResult(view, id) {
   let cleanup = [];
   db.get(id).then((r) => {
     if (!r) return view.append(h('p', { class: 'empty' }, 'This record no longer exists.'));
+    if (r.type === 'arc') return (nav(`#arc-session/${id}`));
     if (r.type === 'rehab-session') return (nav(`#rehab-session/${id}`));
     if (r.type === 'strength-session' || r.type === 'strength-test') return (nav(`#strength-session/${id}`));
     if (r.type !== 'cf') return (nav(`#session/${id}`));

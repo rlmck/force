@@ -1,0 +1,452 @@
+// ARC endurance: long, easy repeaters (7 s on, 3 s off by default) at a light target, for as long as you choose.
+// Missed pulls never fail the session; only a long run of them ends it. It can be paused, so the timeline is
+// session time (`el`), which stops while paused, not wall time.
+import { ARC_HANDS, ARC_LIMITS, analyzeArc, arcCounts, arcCues, arcOptions, arcPhaseAt, arcPlan, recordsToCSV } from '../core.js';
+import { source, now } from '../source.js';
+import { settings, db, newId } from '../store.js';
+import { h, icon, Gauge, niceMax, force, forceU, unit, clock, dateTime, segmented, stepper, toast, confirmSheet, drawArcChart, shareFile, nav } from '../ui.js';
+import { unlockAudio, beep, cuePlayer } from '../audio.js';
+import { connectScale, keepAwake } from '../app.js';
+import { exportPayload, stamp } from './history.js';
+
+const HAND = { B: 'Both hands', L: 'Left hand', R: 'Right hand' };
+const LEAD_IN = 3; // s of "get ready" after a pause
+const SIGNAL_PAUSE = 3; // s without a reading before the session pauses itself
+const put = (el, ...xs) => el.append(...xs.flat().filter((x) => x != null && x !== false));
+const minutes = (s) => { const m = s / 60; return m >= 10 || Math.abs(m - Math.round(m)) < 0.05 ? `${Math.round(m)} min` : `${m.toFixed(1)} min`; };
+
+// One session at a time; survives tab re-renders, not reloads (the record is saved as it goes).
+let run = null; // { stage: 'run' | 'result', o, plan, rec, t0, held, resumeAt, … }
+export const arcRunning = () => run?.stage === 'run';
+
+/** Session time. Frozen while paused and during the lead-in after a pause. */
+const elapsed = () => (run.held != null ? run.held : now() - run.t0);
+
+const rerender = () => window.dispatchEvent(new CustomEvent('arc-stage'));
+export function mountArc(view) {
+  let cleanup = null;
+  const go = () => {
+    cleanup?.();
+    view.replaceChildren();
+    view.classList.toggle('arc-running', run?.stage === 'run');
+    cleanup = (run?.stage === 'run' ? runView : run?.stage === 'result' ? resultView : setupView)(view) || null;
+  };
+  window.addEventListener('arc-stage', go);
+  go();
+  return () => {
+    cleanup?.();
+    window.removeEventListener('arc-stage', go);
+    if (run?.stage === 'result') run = null;
+  };
+}
+
+// ---- setup -------------------------------------------------------------------------------------
+function setupView(view) {
+  let o = settings.arcOptions();
+  const L = ARC_LIMITS;
+  const target = h('output', { 'aria-live': 'polite' });
+  const summary = h('p', { class: 'arc-summary' });
+  const counts = h('p', { class: 'muted small' });
+  const restRow = h('div');
+  const set = (k, v) => {
+    settings.setArc(k, v);
+    o = settings.arcOptions();
+    refresh();
+  };
+  const refresh = () => {
+    const plan = arcPlan(o);
+    target.replaceChildren(o.target.toFixed(1), h('small', {}, ' kg'));
+    counts.textContent = `A pull counts from ${((o.target * o.countPct) / 100).toFixed(1)} kg.`;
+    summary.replaceChildren(h('b', {}, `${plan.pulls} pulls`), ` in ${minutes(plan.total)}`, plan.blocks.length > 1 ? ', rests included' : '');
+    restRow.hidden = o.sets < 2;
+  };
+  const nudge = (d, label) => h('button', { type: 'button', 'aria-label': `${d > 0 ? 'Add' : 'Take off'} ${Math.abs(d)} kg`, onclick: () => set('target', o.target + d) }, label);
+  const row = (label, control) => h('div', { class: 'set-row' }, h('div', { class: 'set-text' }, h('div', { class: 'set-label' }, label)), control);
+  const step = (k, format) => stepper(o[k], { ...L[k], format }, (v) => set(k, v));
+  restRow.append(row('Rest between sets', step('setRest', (v) => clock(v))));
+
+  const startBtn = h('button', { class: 'btn primary wide start-btn', onclick: () => start(o) }, 'Start');
+  const connectBtn = h('button', { class: 'btn primary wide', onclick: () => connectScale() }, 'Connect scale');
+  const status = h('p', { class: 'muted small center' });
+  put(view,
+    h('header', { class: 'screen-head' },
+      h('a', { class: 'back-btn', href: '#train' }, '‹ Train'),
+      h('h1', {}, 'ARC endurance')),
+    h('div', { class: 'arc-target' },
+      h('span', { class: 'form-label' }, 'Target weight'),
+      h('div', { class: 'arc-nudge' }, nudge(-1, '−1'), nudge(-0.1, '−0.1'), target, nudge(0.1, '+0.1'), nudge(1, '+1')),
+      counts),
+    row('Time per set', step('minutes', (v) => `${v} min`)),
+    row('Pull', step('work', (v) => `${v} s`)),
+    row('Rest', step('rest', (v) => `${v} s`)),
+    row('Sets', step('sets', (v) => v)),
+    restRow,
+    h('div', { class: 'form-row arc-hands' }, h('span', { class: 'form-label' }, 'Hands'),
+      segmented(Object.entries(ARC_HANDS).map(([value, label]) => ({ value, label })), o.hands, (v) => set('hands', v))),
+    summary,
+    status,
+    h('div', { class: 'sticky-cta' }, connectBtn, startBtn));
+  refresh();
+  const tick = () => {
+    const connected = source.mode !== 'none';
+    const sig = source.signal();
+    connectBtn.hidden = connected;
+    startBtn.hidden = !connected;
+    status.textContent = !connected ? 'Hang the scale, press its button to wake it, then connect.'
+      : sig.state === 'waiting' ? 'Waiting for the first reading. Press the button on the scale.'
+        : sig.state === 'lost' ? 'No readings. The scale may be asleep: press its button.'
+          : 'Hands off when you press Start: it zeroes, then counts down from 5. The screen turns to landscape.';
+  };
+  tick();
+  const timer = setInterval(tick, 250);
+  return () => clearInterval(timer);
+}
+
+// ---- screen: fullscreen landscape while running (both need Start's tap; either may be refused) ---
+async function goLandscape() {
+  try { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); } catch {}
+  try { await screen.orientation.lock('landscape'); } catch {}
+  if (!arcRunning()) leaveLandscape();
+}
+function leaveLandscape() {
+  try { screen.orientation.unlock(); } catch {}
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+}
+
+// ---- run control -------------------------------------------------------------------------------
+function start(opts) {
+  const o = arcOptions(opts);
+  const plan = arcPlan(o);
+  unlockAudio();
+  source.zero();
+  run = {
+    stage: 'run', o, plan, t0: now() + o.countdown, held: null, resumeAt: null, why: null,
+    marks: [], // per pull so far: did it count?
+    counted: 0, misses: 0, lastPhase: null, block: -1, savedAt: now(),
+    cues: cuePlayer(arcCues(plan)),
+    rec: { id: newId('arc'), type: 'arc', createdAt: Date.now(), status: 'running', options: o, elapsed: 0, samples: [], source: source.mode, tare: source.tare },
+  };
+  run.cues.seek(-o.countdown);
+  source.simQuiet(false);
+  source.addEventListener('sample', onSample);
+  document.addEventListener('visibilitychange', onVisibility);
+  window.addEventListener('pagehide', persist);
+  run.timer = setInterval(tick, 50);
+  keepAwake();
+  goLandscape();
+  persist();
+  rerender();
+}
+
+function onSample(e) {
+  if (!arcRunning() || run.held != null) return;
+  const el = e.detail.t - run.t0;
+  if (el < -run.o.countdown - 0.5 || el > run.plan.total + 1) return;
+  run.rec.samples.push([Math.round(el * 1000) / 1000, Math.round(e.detail.f * 100) / 100]);
+}
+
+function persist() {
+  if (!arcRunning()) return;
+  run.savedAt = now();
+  run.rec.elapsed = Math.max(0, Math.min(run.plan.total, elapsed()));
+  db.put(run.rec).catch(() => {});
+}
+
+// Chrome stops the scale's readings when the page is hidden, so wait for the user to come back.
+function onVisibility() {
+  if (document.visibilityState !== 'hidden') return;
+  pause('You left the app.');
+  persist();
+}
+
+const scaleLive = () => source.signal().state === 'live';
+const pullEnd = (i) => { const { reps, work, rest } = run.plan.protocol; return run.plan.blocks[Math.floor(i / reps)].start + (i % reps) * (work + rest) + work; };
+function tally() {
+  run.counted = run.marks.filter(Boolean).length;
+  run.misses = run.marks.length - 1 - run.marks.lastIndexOf(true);
+}
+/** The scale went quiet: go back to its last reading, so the time without it is never judged as a missed pull. */
+function pauseForSignal() {
+  const last = run.rec.samples.at(-1)?.[0] ?? -run.o.countdown;
+  run.held = Math.min(elapsed(), last);
+  while (run.marks.length && pullEnd(run.marks.length - 1) + 0.4 > run.held) run.marks.pop();
+  tally();
+  pause();
+  run.quiet = true;
+  persist();
+}
+
+function pause(why = null) {
+  if (!arcRunning()) return;
+  if (run.held == null) run.held = elapsed();
+  run.resumeAt = null;
+  run.why = why;
+  run.block = -1; // restart the simulator's block on resume
+  source.simStopCF();
+}
+function resume() {
+  if (run?.held == null || !scaleLive()) return;
+  unlockAudio();
+  run.resumeAt = now() + LEAD_IN;
+  run.pips = LEAD_IN;
+  run.why = null;
+  run.quiet = false;
+}
+/** Jump to 5 s before the next set. */
+function skipBreak() {
+  const ph = arcPhaseAt(elapsed(), run.plan);
+  if (ph.phase !== 'break' || ph.remaining <= 6) return;
+  run.t0 -= ph.remaining - 5;
+  run.block = -1; // move the simulator's block too
+  run.cues.seek(elapsed());
+}
+
+/** Zero the scale mid-session. Not while loaded in a pull, which would zero out the pull itself. */
+function tare() {
+  const pulling = run.held == null && arcPhaseAt(elapsed(), run.plan).phase === 'pull';
+  if (pulling && (source.value ?? 0) > run.o.target * 0.3) return toast('Let go first, then tare.');
+  source.zero();
+  toast('Zeroed', 1200);
+}
+
+function tick() {
+  if (!arcRunning()) return;
+  const { o, plan } = run;
+  if (run.resumeAt != null) {
+    const left = run.resumeAt - now();
+    if (!scaleLive() && source.signal().since > SIGNAL_PAUSE) {
+      pause();
+      run.quiet = true;
+    } else if (left <= 0) {
+      run.t0 = now() - run.held;
+      run.cues.seek(run.held);
+      run.held = null;
+      run.resumeAt = null;
+    } else if (left <= run.pips) {
+      if (settings.get('sound')) beep('pip');
+      run.pips--;
+    }
+  }
+  if (run.held != null) return;
+  const el = elapsed();
+  const ph = arcPhaseAt(el, plan);
+  if (settings.get('sound')) run.cues.tick(el);
+  if (ph.phase !== run.lastPhase) {
+    if (run.lastPhase && settings.get('vibration') && navigator.vibrate) {
+      if (ph.phase === 'pull') navigator.vibrate(180);
+      else if (run.lastPhase === 'pull') navigator.vibrate([60, 60, 60]);
+    }
+    run.lastPhase = ph.phase;
+  }
+  if (ph.block !== run.block) {
+    run.block = ph.block;
+    source.simStartArc(run.t0 + plan.blocks[ph.block].start, plan.protocol, o.target);
+  }
+
+  // Judge each pull just after it ends, once its last readings are in.
+  while (run.marks.length < plan.pulls) {
+    const to = pullEnd(run.marks.length);
+    const from = to - plan.protocol.work;
+    if (el < to + 0.4) break;
+    const near = [];
+    for (let k = run.rec.samples.length - 1; k >= 0 && run.rec.samples[k][0] > from - 2; k--) near.unshift(run.rec.samples[k]);
+    run.marks.push(arcCounts(near, from, to, o));
+    tally();
+  }
+  // The signal comes before the miss limit: silence is not a missed pull.
+  const sig = source.signal();
+  if (el < plan.total && (sig.state === 'none' || sig.state === 'waiting' || sig.since > SIGNAL_PAUSE)) return pauseForSignal();
+  if (run.misses >= o.missLimit) return finish('missed');
+  if (el >= plan.total + 1) return finish('complete');
+  if (now() - run.savedAt > 30) persist();
+}
+
+function finish(why) {
+  if (!arcRunning()) return;
+  const { rec, plan } = run;
+  rec.elapsed = Math.max(0, Math.min(plan.total, elapsed()));
+  rec.status = why === 'complete' ? 'complete' : 'ended';
+  rec.endedBy = why; // complete | missed | user
+  clearInterval(run.timer);
+  source.removeEventListener('sample', onSample);
+  document.removeEventListener('visibilitychange', onVisibility);
+  window.removeEventListener('pagehide', persist);
+  source.simStopCF();
+  run.stage = 'result';
+  leaveLandscape();
+  if (why === 'missed' && settings.get('sound')) beep('fall');
+  const a = analyzeArc(rec.samples, rec.options, rec.elapsed);
+  if (!a.pulled) {
+    // Nothing was pulled: leave no trace in History.
+    db.delete(rec.id).catch(() => {});
+    run = null;
+    toast(why === 'missed' ? `Ended after ${a.offered} missed pulls. Nothing saved.` : 'Stopped before the first pull. Nothing saved.', 3500);
+  } else db.put(rec).catch(() => toast('Could not save this session', 3500));
+  rerender();
+}
+
+/** A session cut off by a reload or crash keeps its data. */
+export async function recoverArc() {
+  try {
+    for (const r of (await db.all()).filter((x) => x.type === 'arc' && x.status === 'running' && x.id !== run?.rec.id)) {
+      if (analyzeArc(r.samples, r.options, r.elapsed).pulled) await db.put({ ...r, status: 'interrupted' });
+      else await db.delete(r.id);
+    }
+  } catch {}
+}
+
+// ---- running -----------------------------------------------------------------------------------
+function runView(view) {
+  document.body.classList.add('immersive');
+  const { o, plan } = run;
+  const fill = h('div', { class: 'arc-fill' });
+  const hand = h('b');
+  const setNo = h('span');
+  const left = h('b');
+  const stale = h('div', { class: 'stale-ind' });
+  const bar = h('i');
+  const word = h('div', { class: 'arc-word' });
+  const secs = h('div', { class: 'arc-secs' });
+  const cue = h('div', { class: 'arc-cue' });
+  const num = h('div', { class: 'big-num' });
+  const gauge = new Gauge({ size: 300, stroke: 20, center: h('div', { class: 'gauge-center' }, num, h('div', { class: 'big-unit' }, unit())) });
+  const state = h('div', { class: 'arc-state' });
+  const tally = h('b');
+  const pauseBtn = h('button', { class: 'btn', type: 'button', onclick: () => (run.held == null || run.resumeAt != null ? pause() : resume()) });
+  const linkBtn = h('button', { class: 'btn', type: 'button', onclick: () => connectScale() }, 'Connect scale');
+  const tareBtn = h('button', { class: 'btn', type: 'button', onclick: tare }, 'Tare');
+  const skipBtn = h('button', { class: 'btn ghost', type: 'button', onclick: skipBreak }, 'Skip rest');
+  const endBtn = h('button', { class: 'btn danger-ghost', type: 'button', onclick: () => finish('user') }, 'Finish');
+  put(view, fill,
+    h('div', { class: 'arc-top' }, h('div', {}, hand, setNo), stale, h('div', { class: 'arc-left' }, left, h('span', {}, 'left'))),
+    h('div', { class: 'arc-bar' }, bar),
+    h('div', { class: 'arc-main' },
+      h('div', { class: 'arc-say' }, word, secs, cue),
+      h('div', { class: 'arc-dial' }, gauge.el, state)),
+    h('div', { class: 'arc-bottom' },
+      h('div', { class: 'arc-tally' }, tally, h('span', {}, 'pulls')),
+      skipBtn, endBtn, linkBtn, tareBtn, pauseBtn));
+
+  const minKg = (o.target * o.countPct) / 100;
+  const band = [minKg, (o.target * o.heavyPct) / 100];
+  let top = o.target * 1.5;
+  let raf;
+  const frame = () => {
+    if (!arcRunning()) return;
+    const el = elapsed();
+    const ph = arcPhaseAt(el, plan);
+    const paused = run.held != null;
+    const lead = run.resumeAt != null;
+    const pulling = !paused && ph.phase === 'pull';
+    view.dataset.phase = paused ? 'paused' : ph.phase;
+    fill.style.transform = `scaleX(${(paused ? 0 : pulling ? ph.progress : ph.phase === 'rest' || ph.phase === 'break' ? 1 - ph.progress : 0).toFixed(4)})`;
+    word.textContent = lead ? 'Ready' : paused ? 'Paused' : { countdown: 'Ready', pull: 'Pull', rest: 'Rest', break: 'Rest', done: 'Done' }[ph.phase];
+    secs.textContent = lead ? Math.max(1, Math.ceil(run.resumeAt - now())) : paused || ph.phase === 'done' ? '' : ph.phase === 'break' ? clock(ph.remaining) : Math.max(1, Math.ceil(ph.remaining));
+    const swap = ph.phase === 'break' && ph.hand !== 'B' ? `Next: ${HAND[ph.hand].toLowerCase()}.` : '';
+    const live = scaleLive();
+    cue.textContent = paused && !lead ? (!live ? (source.mode === 'none' ? 'The scale is not connected.' : 'No signal. Press the button on the scale to wake it.') : run.quiet ? 'The scale is back.' : run.why || '')
+      : ph.phase === 'countdown' ? 'Hands off the scale.'
+        : run.misses >= o.missLimit / 2 ? `${run.misses} missed in a row. The session ends at ${o.missLimit}.`
+          : swap;
+    hand.textContent = HAND[ph.hand] || '';
+    setNo.textContent = o.sets > 1 ? ` Set ${plan.blocks[ph.block].set + 1} of ${o.sets}` : '';
+    left.textContent = clock(plan.total - Math.max(0, el));
+    bar.style.transform = `scaleX(${Math.max(0, Math.min(1, el / plan.total)).toFixed(4)})`;
+    tally.textContent = `${run.counted} / ${plan.pulls}`;
+    const sig = source.signal();
+    stale.className = `stale-ind ${sig.state}`;
+    stale.textContent = sig.state === 'stale' ? `Signal ${sig.since.toFixed(1)} s` : sig.state === 'lost' ? `No signal ${Math.floor(sig.since)} s` : sig.state === 'live' ? 'Live' : 'Waiting';
+
+    const v = Math.max(0, source.value ?? 0);
+    top = pulling ? Math.max(top, v) : ph.phase === 'pull' ? top : o.target * 1.5; // grow for a hard pull, settle back in the rest
+    num.textContent = force(v < 0.05 ? 0 : v);
+    gauge.setMax(niceMax(top / 1.2, 10));
+    gauge.set(v, { target: o.target, band, peak: null });
+    const st = !pulling ? '' : v < minKg ? 'low' : v > band[1] ? 'high' : 'in';
+    state.className = `arc-state ${st}`;
+    state.textContent = { low: `Pull past ${forceU(minKg)}`, in: v < o.target * 0.9 ? 'Good, it counts' : 'On target', high: 'Heavy, ease off', '': `Target ${forceU(o.target)}` }[st];
+
+    const off = paused && !lead && !live;
+    pauseBtn.textContent = paused && !lead ? 'Resume' : 'Pause';
+    pauseBtn.disabled = off; // no resuming until the scale is back
+    linkBtn.hidden = !(off && source.mode === 'none');
+    pauseBtn.classList.toggle('primary', paused && !lead);
+    endBtn.hidden = !paused || lead;
+    skipBtn.hidden = paused || ph.phase !== 'break' || ph.remaining <= 6;
+    raf = requestAnimationFrame(frame);
+  };
+  frame();
+  return () => {
+    cancelAnimationFrame(raf);
+    gauge.destroy();
+    delete view.dataset.phase;
+    document.body.classList.remove('immersive');
+  };
+}
+
+// ---- result and saved session ------------------------------------------------------------------
+function details(rec) {
+  const a = analyzeArc(rec.samples || [], rec.options, rec.elapsed);
+  const o = a.plan.protocol;
+  const stat = (label, value, sub) => h('div', { class: 'stat' }, h('div', { class: 'stat-label' }, label), h('div', { class: 'stat-value' }, value), sub ? h('div', { class: 'stat-sub' }, sub) : null);
+  const canvas = h('canvas', { class: 'chart', role: 'img', 'aria-label': 'Mean force of each pull, with the target as a dashed line' });
+  const two = a.pulls.some((p) => p.hand === 'R');
+  const byHand = (x) => { const p = a.pulls.filter((q) => q.hand === x); return `${p.filter((q) => q.counted).length}/${p.length}`; };
+  const body = h('div', {},
+    h('div', { class: 'cf-hero' },
+      h('div', { class: 'cf-hero-label' }, 'Pulls'),
+      h('div', { class: 'cf-hero-num' }, a.counted, h('span', {}, `of ${a.planned}`)),
+      h('p', { class: 'muted small' }, `${o.work} s on, ${o.rest} s off at ${forceU(a.target)}. A pull counts from ${forceU((a.target * (rec.options?.countPct ?? 60)) / 100)}.`)),
+    h('div', { class: 'stats' },
+      stat('Average pull', forceU(a.meanForce), `target ${forceU(a.target)}`),
+      stat('Time pulling', clock(a.time), `in ${clock(rec.elapsed || 0)}`),
+      two ? stat('Left', byHand('L'), 'pulls') : null,
+      two ? stat('Right', byHand('R'), 'pulls') : null),
+    h('h2', { class: 'chart-title' }, 'Each pull'),
+    h('p', { class: 'chart-legend' }, h('i', { class: 'lg amber' }), two ? 'left' : 'average force', two ? [h('i', { class: 'lg glacier' }), 'right'] : null, h('span', {}, 'Faded pulls did not count.')),
+    canvas);
+  const ro = new ResizeObserver(() => drawArcChart(canvas, a));
+  ro.observe(body);
+  return { a, body, stop: () => ro.disconnect() };
+}
+
+function resultView(view) {
+  const { a, body, stop } = details(run.rec);
+  const why = run.rec.endedBy;
+  put(view,
+    h('header', { class: 'screen-head' }, h('h1', {}, a.complete ? 'Session done' : 'Session ended'),
+      why === 'missed' ? h('p', { class: 'lede' }, `It stopped after ${run.o.missLimit} missed pulls in a row. Everything up to then is saved.`) : null),
+    body,
+    h('div', { class: 'sticky-cta' },
+      h('a', { class: 'btn primary wide', href: '#train' }, 'Done'),
+      h('button', { class: 'link-btn', onclick: () => { run = null; rerender(); } }, 'Go again')));
+  window.scrollTo(0, 0);
+  return stop;
+}
+
+export function mountArcSession(view, id) {
+  let stop = null;
+  let gone = false;
+  db.get(id).then((r) => {
+    if (gone) return;
+    if (r?.type !== 'arc') return put(view, h('p', { class: 'empty' }, 'This record no longer exists.'), h('a', { class: 'back-btn', href: '#history' }, '‹ History'));
+    const d = details(r);
+    stop = d.stop;
+    put(view,
+      h('header', { class: 'screen-head' },
+        h('a', { class: 'back-btn', href: '#history' }, '‹ History'),
+        h('h1', {}, 'ARC endurance', d.a.complete ? null : h('span', { class: 'tag warn' }, 'Ended early')),
+        h('p', { class: 'lede' }, [dateTime(r.createdAt), ARC_HANDS[r.options?.hands]?.toLowerCase(), r.source === 'sim' ? 'Simulated' : null].filter(Boolean).join(' · '))),
+      d.body,
+      h('div', { class: 'export-bar' },
+        h('button', { class: 'btn ghost', onclick: () => shareFile(`force-arc-${stamp()}.json`, exportPayload([r]), 'application/json') }, icon('share', 18), 'JSON'),
+        h('button', { class: 'btn ghost', onclick: () => shareFile(`force-arc-${stamp()}.csv`, recordsToCSV([r]), 'text/csv') }, icon('share', 18), 'CSV'),
+        h('button', { class: 'btn danger-ghost', onclick: async () => {
+          if (!(await confirmSheet('Delete this session?', 'It is removed from this phone.'))) return;
+          await db.delete(r.id);
+          toast('Deleted');
+          nav('#history');
+        } }, icon('trash', 18), 'Delete')));
+  });
+  return () => { gone = true; stop?.(); };
+}

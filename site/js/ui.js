@@ -38,6 +38,7 @@ export function clock(s) {
 const ICONS = {
   pull: 'M12 3v10m0 0-4-4m4 4 4-4M5 20h14',
   cf: 'M3 17l4-6 4 3 4-8 6 11M3 21h18',
+  arc: 'M2 15c3 0 3-7 6.5-7S12 15 15 15s3.5-7 7-7M2 20h20',
   history: 'M12 7v5l3 2M3.5 12a8.5 8.5 0 1 0 2.5-6M3 3v4h4',
   settings: 'M4 7h10M18 7h2M4 17h4M12 17h8M14 4v6M8 14v6',
   info: 'M12 16v-5m0-3h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z',
@@ -429,6 +430,39 @@ export function drawTrace(canvas, samples, a, { height = 200 } = {}) {
   g.textAlign = 'center';
   g.textBaseline = 'top';
   for (let s = 0; s <= T; s += 60) g.fillText(`${s / 60}:00`, Math.min(w - 14, Math.max(left + 12, x(s))), bottom + 6);
+}
+
+/** ARC session: mean force of each pull against the target; pulls that didn't count are dimmed. */
+export function drawArcChart(canvas, a) {
+  const { g, w, hgt } = setupCanvas(canvas, 180);
+  const left = 34;
+  const top = 10;
+  const bottom = hgt - 22;
+  const maxV = Math.max(4, conv(Math.max(a.target * 1.3, ...a.pulls.map((p) => p.mean))) * 1.05);
+  const y = (kg) => bottom - ((bottom - top) * conv(kg)) / maxV;
+  yAxis(g, w, top, bottom, maxV, left);
+  const n = Math.max(1, a.pulls.length);
+  const slot = (w - left - 4) / n;
+  a.pulls.forEach((p, i) => {
+    g.fillStyle = css(p.hand === 'R' ? '--glacier' : '--amber');
+    g.globalAlpha = p.counted ? 0.95 : 0.35;
+    g.fillRect(left + i * slot, y(p.mean), Math.max(0.6, slot - Math.min(2, slot * 0.25)), bottom - y(p.mean));
+  });
+  g.globalAlpha = 1;
+  g.setLineDash([6, 4]);
+  g.strokeStyle = css('--chalk');
+  g.lineWidth = 1.5;
+  g.beginPath();
+  g.moveTo(left, y(a.target));
+  g.lineTo(w, y(a.target));
+  g.stroke();
+  g.setLineDash([]);
+  g.fillStyle = css('--muted');
+  g.textBaseline = 'top';
+  g.textAlign = 'left';
+  g.fillText('1', left, bottom + 6);
+  g.textAlign = 'right';
+  g.fillText(`pull ${a.pulls.length}`, w - 4, bottom + 6);
 }
 
 /** Rehab set trace: pull windows shaded, target band, target line, raw force. */

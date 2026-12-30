@@ -657,3 +657,59 @@ textarea.field { resize: vertical; min-height: 80px; font: inherit; }
 .other-row { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: center; }
 .other-row .stepper { background: var(--bg); }
 .other-row .btn { min-height: 48px; padding: 0 12px; }
+
+/* ---------- ARC endurance ---------- */
+.mode-icon.rose, .h-kind.arc { background: rgba(255, 138, 128, 0.13); color: #ff9d92; }
+.arc-target { display: grid; justify-items: center; gap: 10px; padding: 16px 12px; margin-bottom: 6px; border-radius: var(--r-lg); background: var(--surface); border: 1px solid var(--line); }
+.arc-nudge { display: grid; grid-template-columns: 1fr 1fr minmax(104px, 1.8fr) 1fr 1fr; gap: 6px; align-items: center; width: 100%; }
+.arc-nudge button { min-height: 52px; padding: 0; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--surface-2); font: 600 20px/1 var(--font-display); font-variant-numeric: tabular-nums; }
+.arc-nudge button:active { background: var(--line); }
+.arc-nudge output { text-align: center; font: 700 46px/1 var(--font-display); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.arc-nudge small { font-size: 18px; color: var(--muted); }
+.arc-hands { margin: 14px 0; }
+.arc-hands .segmented button { font-size: 14px; line-height: 1.15; padding: 0 4px; }
+.arc-summary { text-align: center; font: 600 22px/1.2 var(--font-display); color: #cfccc6; margin: 16px 0 4px; }
+.arc-summary b { color: var(--chalk); }
+.center { text-align: center; }
+
+.arc-running { padding: 0; height: 100dvh; overflow: hidden; position: relative; display: flex; flex-direction: column; background: var(--surface); transition: background-color 0.25s; }
+.arc-running[data-phase='pull'] { background: var(--amber-deep); }
+.arc-running[data-phase='rest'], .arc-running[data-phase='break'] { background: var(--glacier-deep); }
+.arc-fill { position: absolute; inset: 0; transform-origin: left; transform: scaleX(0); background: var(--glacier); opacity: 0.16; }
+[data-phase='pull'] .arc-fill { background: var(--amber); opacity: 0.24; }
+.arc-running > :not(.arc-fill) { position: relative; }
+.arc-top { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; padding: calc(env(safe-area-inset-top) + 12px) calc(env(safe-area-inset-right) + 20px) 10px calc(env(safe-area-inset-left) + 20px); color: #c9c6c0; }
+.arc-top b { font: 700 26px/1 var(--font-display); color: var(--chalk); font-variant-numeric: tabular-nums; }
+.arc-left { text-align: right; }
+.arc-left span { margin-left: 6px; }
+.arc-bar { height: 4px; flex: none; background: rgba(255, 255, 255, 0.12); }
+.arc-bar i { display: block; height: 100%; background: var(--chalk); transform-origin: left; transform: scaleX(0); }
+.arc-main { flex: 1; min-height: 0; display: grid; grid-template-rows: auto 1fr; justify-items: center; align-items: center; gap: 8px; padding: 12px 20px 0; }
+.arc-say { text-align: center; width: 100%; }
+.arc-word { font: 700 min(28vw, 17vh)/0.85 var(--font-display); text-transform: uppercase; }
+[data-phase='pull'] .arc-word { color: var(--amber); }
+[data-phase='rest'] .arc-word, [data-phase='break'] .arc-word { color: var(--glacier); }
+.arc-secs { font: 700 min(22vw, 13vh)/1 var(--font-display); font-variant-numeric: tabular-nums; min-height: 1em; }
+.arc-cue { min-height: 2.9em; font-weight: 600; color: #dcd8d1; }
+.arc-dial { display: grid; justify-items: center; }
+.arc-dial .gauge { width: min(72vw, 38vh); }
+.arc-dial .big-num { font-size: min(18vw, 10vh); }
+.arc-state { min-height: 1.3em; font: 700 24px/1.2 var(--font-display); color: var(--muted); }
+.arc-state.in { color: var(--ok); }
+.arc-state.low { color: var(--chalk); }
+.arc-state.high { color: var(--amber); }
+.arc-bottom { display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 10px calc(env(safe-area-inset-right) + 20px) calc(env(safe-area-inset-bottom) + 14px) calc(env(safe-area-inset-left) + 20px); }
+.arc-bottom .btn { min-height: 44px; min-width: 76px; padding: 0 14px; font-size: 15px; background: transparent; border-color: rgba(255, 255, 255, 0.16); color: #c9c6c0; }
+.arc-bottom .btn.primary { background: var(--amber); border-color: var(--amber); color: var(--amber-ink); min-width: 120px; }
+.arc-bottom .btn.primary:disabled { background: var(--surface-2); border-color: var(--line); color: var(--muted); }
+.arc-bottom .btn.danger-ghost { color: var(--danger); }
+.arc-tally { margin-right: auto; white-space: nowrap; color: #c9c6c0; }
+.arc-tally b { font: 700 26px/1 var(--font-display); color: var(--chalk); font-variant-numeric: tabular-nums; margin-right: 6px; }
+@media (orientation: landscape) {
+  .arc-main { grid-template: 1fr / 1fr 1fr; gap: 24px; padding-top: 6px; }
+  .arc-word { font-size: min(17vw, 31vh); }
+  .arc-secs { font-size: min(13vw, 25vh); }
+  .arc-cue { min-height: 1.45em; }
+  .arc-dial .gauge { width: min(38vw, 52vh); }
+  .arc-dial .big-num { font-size: min(9vw, 15vh); }
+}

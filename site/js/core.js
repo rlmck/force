@@ -1,7 +1,7 @@
 // Force — pure analysis functions. No DOM, no browser APIs: everything here runs in Node tests too.
 // Times are in seconds, forces in kg. Sample arrays are [[t, f], ...] sorted by t.
 
-export const APP_VERSION = '1.20.0';
+export const APP_VERSION = '1.21.0';
 export const KG_TO_N = 9.80665;
 
 // ---------------------------------------------------------------------------------------------
@@ -1134,6 +1134,143 @@ export function analyzeWarmup(samples, { pullsDone, ...opts } = {}) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// ARC: long, easy repeaters for local endurance (screens/arc.js). See METHODS.md → ARC.
+// Every number is the user's choice or Inferred. Missing a pull is fine: only a long run of misses ends the session.
+// ---------------------------------------------------------------------------------------------
+export const ARC_HANDS = Object.freeze({ B: 'Both together', LR: 'Left, then right', ALT: 'Swap each pull' });
+export const ARC_DEFAULTS = Object.freeze({
+  target: 5, // kg
+  minutes: 20, // per set (per hand when hands = 'LR')
+  work: 7, // s pull
+  rest: 3, // s between pulls
+  sets: 1,
+  setRest: 180, // s between sets
+  hands: 'B', // key of ARC_HANDS
+  switchRest: 30, // s to change hands between the left and right halves of a set
+  countdown: 5,
+  countPct: 60, // force counts from this % of the target (3 kg on a 5 kg target)
+  holdPct: 50, // a pull counts when force was there for at least this % of it
+  heavyPct: 130, // "ease off" above this % of the target
+  missLimit: 10, // missed pulls in a row that end the session
+});
+export const ARC_LIMITS = Object.freeze({
+  target: { min: 0.5, max: 80, step: 0.1 },
+  minutes: { min: 1, max: 60, step: 1 },
+  work: { min: 3, max: 30, step: 1 },
+  rest: { min: 2, max: 30, step: 1 },
+  sets: { min: 1, max: 6, step: 1 },
+  setRest: { min: 30, max: 600, step: 30 },
+});
+
+/** ARC_DEFAULTS with the user's choices (clamped, target to 0.1 kg). */
+export function arcOptions(over = {}) {
+  const o = { ...ARC_DEFAULTS };
+  for (const [k, r] of Object.entries(ARC_LIMITS)) {
+    const v = Number(over?.[k]);
+    if (over?.[k] != null && Number.isFinite(v)) o[k] = Math.min(r.max, Math.max(r.min, k === 'target' ? round1(v) : Math.round(v)));
+  }
+  if (Object.hasOwn(ARC_HANDS, over?.hands ?? '')) o.hands = over.hands;
+  return o;
+}
+
+/**
+ * The whole session on one timeline (t = 0 at the first pull cue). A block is one unbroken run of pulls.
+ * → { blocks: [{ index, set, hand ('B' | 'L' | 'R' | 'ALT'), start, end }], protocol, pulls, total }
+ */
+export function arcPlan(opts = {}) {
+  const o = arcOptions(opts);
+  const reps = Math.max(1, Math.round((o.minutes * 60) / (o.work + o.rest)));
+  const protocol = { reps, work: o.work, rest: o.rest };
+  const length = totalDuration(protocol) - o.rest;
+  const hands = o.hands === 'LR' ? ['L', 'R'] : [o.hands];
+  const blocks = [];
+  let t = 0;
+  for (let set = 0; set < o.sets; set++) {
+    hands.forEach((hand, k) => {
+      if (blocks.length) t += k ? o.switchRest : o.setRest;
+      blocks.push({ index: blocks.length, set, hand, start: t, end: t + length });
+      t += length;
+    });
+  }
+  return { blocks, protocol, pulls: reps * blocks.length, total: t };
+}
+
+/** Hand for pull `rep` of a block. */
+export const arcHand = (block, rep) => (block.hand === 'ALT' ? (rep % 2 ? 'R' : 'L') : block.hand);
+
+/** Phase at `el`: countdown | pull | rest | break | done. `pull` counts pulls over the whole session; `hand` is the current or next one. */
+export function arcPhaseAt(el, plan) {
+  const { blocks, protocol } = plan;
+  if (el < 0) return { phase: 'countdown', block: 0, rep: 0, pull: 0, hand: arcHand(blocks[0], 0), remaining: -el, progress: 0 };
+  if (el >= plan.total) return { phase: 'done', block: blocks.length - 1, rep: protocol.reps - 1, pull: plan.pulls - 1, hand: null, remaining: 0, progress: 1 };
+  const b = blocks.find((x) => el < x.end);
+  if (el < b.start) {
+    const from = blocks[b.index - 1].end;
+    return { phase: 'break', block: b.index, rep: 0, pull: b.index * protocol.reps, hand: arcHand(b, 0), remaining: b.start - el, progress: (el - from) / (b.start - from) };
+  }
+  const p = phaseAt(el - b.start, protocol);
+  return { phase: p.phase, block: b.index, rep: p.rep, pull: b.index * protocol.reps + p.rep, hand: arcHand(b, p.rep + (p.phase === 'rest' ? 1 : 0)), remaining: p.remaining, progress: p.progress };
+}
+
+/** Sound cues in time order: [{ t, kind }]. Only a rise and a fall per pull, so 20 minutes stays calm. */
+export function arcCues(plan) {
+  const out = [];
+  for (const b of plan.blocks) {
+    for (let s = 3; s >= 1; s--) out.push({ t: b.start - s, kind: 'pip' });
+    for (let i = 0; i < plan.protocol.reps; i++) {
+      const w = repWindow(i, plan.protocol);
+      out.push({ t: b.start + w.start, kind: 'rise' }, { t: b.start + w.end, kind: 'fall' });
+    }
+  }
+  out.push({ t: plan.total + 0.6, kind: 'done' });
+  return out;
+}
+
+/** Does this pull count? samples: [t, kg]; the pull window is [start, end]. Pulling harder than the target is fine. */
+export function arcCounts(samples, start, end, opts) {
+  return timeInBand(samples, start, end, (opts.target * opts.countPct) / 100, Infinity) >= opts.holdPct / 100;
+}
+
+/**
+ * Analyse a session from raw samples, up to `el` seconds in (default: all of it). A pull counts as offered once its window has ended.
+ * Each pull goes through analyzeRep on its own slice, so an hour of samples stays quick.
+ */
+export function analyzeArc(samples, opts = {}, el = Infinity) {
+  const o = arcOptions(opts);
+  const plan = arcPlan(o);
+  const { work, rest, reps } = plan.protocol;
+  const one = { reps: 1, work, rest };
+  const sorted = [...samples].sort((a, b) => a[0] - b[0]);
+  const typical = typicalInterval(sorted);
+  const pairGap = Math.max(QUALITY_RULES.pairGap, typical ? typical * QUALITY_RULES.slowFactor : 0);
+  const activeMin = Math.min(ACTIVE_MIN, Math.max(0.3, 0.4 * o.target));
+  const pulls = [];
+  let from = 0;
+  for (const b of plan.blocks) {
+    for (let i = 0; i < reps; i++) {
+      const start = b.start + i * (work + rest);
+      if (start + work > el + 1e-6) break;
+      while (from < sorted.length && sorted[from][0] < start - 2) from++;
+      const slice = [];
+      for (let k = from; k < sorted.length && sorted[k][0] <= start + work + 2; k++) slice.push([sorted[k][0] - start, sorted[k][1]]);
+      const r = analyzeRep(slice, 0, { protocol: one, pairGap, activeMin, restLimit: Math.max(1, 0.3 * o.target) });
+      const pulled = !r.flags.includes('no-pull');
+      pulls.push({ ...r, index: b.index * reps + i, set: b.set, hand: arcHand(b, i), start, end: start + work, pulled, counted: pulled && arcCounts(slice, 0, work, o) });
+    }
+  }
+  const done = pulls.filter((p) => p.pulled);
+  const time = done.reduce((s, p) => s + p.duration, 0);
+  return {
+    plan, pulls, target: o.target, planned: plan.pulls, offered: pulls.length,
+    pulled: done.length,
+    counted: pulls.filter((p) => p.counted).length,
+    time, // s under tension
+    meanForce: time > 0 ? done.reduce((s, p) => s + p.mean * p.duration, 0) / time : null,
+    complete: pulls.length >= plan.pulls,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
 // Export helpers
 // ---------------------------------------------------------------------------------------------
 const csvCell = (v) => {
@@ -1148,7 +1285,7 @@ export const CSV_HEADER = [
 ];
 
 /**
- * One row per pull, per CF rep, per rehab rep and per strength rep (name = grip, set = grip.set, time_in_band = time at target). `analyze(record)` must return analyzeCF output for CF records.
+ * One row per pull, per CF rep, per rehab rep, per ARC pull and per strength rep (name = grip, set = grip.set, time_in_band = time at target). `analyze(record)` must return analyzeCF output for CF records.
  * Rehab rows use the protocol and band stored with each session.
  */
 export function recordsToCSV(records, analyze) {
@@ -1183,6 +1320,14 @@ export function recordsToCSV(records, analyze) {
             pain: set.pain, sharp_pain: set.sharp ? 1 : 0,
           });
         }
+      }
+    } else if (rec.type === 'arc') {
+      const a = analyzeArc(rec.samples || [], rec.options, rec.elapsed);
+      for (const r of a.pulls) {
+        push({
+          record_id: rec.id, type: 'arc-pull', date, hand: r.hand, index: r.index + 1, start_s: r.start, peak_kg: r.peak, mean_kg: r.mean, impulse_kgs: r.impulse, coverage_pct: r.coverage * 100, max_gap_s: r.maxGap,
+          samples: r.samples, valid: r.valid ? 1 : 0, flags: r.flags.join(' '), set: r.set + 1, target_kg: a.target, hit: r.counted ? 1 : 0,
+        });
       }
     } else if (rec.type === 'strength-test') {
       for (const set of rec.sets || []) {

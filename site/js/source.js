@@ -218,6 +218,11 @@ class ForceSource extends EventTarget {
     const max = this.model.p0 * 1.3;
     this.model.startSet(t0, protocol, max, { targets: efforts.map((e) => (max * e) / 100), accuracy: 0.08 });
   }
+  /** Simulator: one block of ARC repeaters near the target, with the odd pull skipped. */
+  simStartArc(t0, protocol, target) {
+    if (this.mode !== 'sim') return;
+    this.model.startSet(t0, protocol, target, { accuracy: 0.08, targets: Array.from({ length: protocol.reps }, () => (Math.random() < 0.06 ? 0 : target)) });
+  }
   simQuiet(on) {
     if (this.mode === 'sim') this.model.quiet = on;
   }
