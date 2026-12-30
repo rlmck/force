@@ -12,7 +12,7 @@ import { birdPicker, birdChoice, birdName, flightView, PLAIN } from './arc-fligh
 
 const HAND = { B: 'Both hands', L: 'Left hand', R: 'Right hand' };
 const LEAD_IN = 3; // s of "get ready" after a pause
-const SIGNAL_PAUSE = 3; // s without a reading before the session pauses itself
+const SIGNAL_PAUSE = 5; // s without a reading before the session pauses itself. The scale often drops out for about 3 s and comes back (Ross)
 const put = (el, ...xs) => el.append(...xs.flat().filter((x) => x != null && x !== false));
 const minutes = (s) => { const m = Math.round(s / 6) / 10; return `${m} min`; };
 const times = (n) => (n === 2 ? 'twice' : `${n} times`);
@@ -195,6 +195,8 @@ function pause(why = null) {
   if (run.held == null) run.held = elapsed();
   run.resumeAt = null;
   run.why = why;
+  run.quiet = false; // only a lost signal sets this: it is the one pause that ends by itself
+  run.back = false;
   run.block = -1; // restart the simulator's block on resume
   source.simStopCF();
 }
@@ -226,6 +228,10 @@ function tare() {
 function tick() {
   if (!arcRunning()) return;
   const { o, plan } = run;
+  if (run.quiet && run.resumeAt == null && scaleLive()) {
+    resume();
+    run.back = true;
+  }
   if (run.resumeAt != null) {
     const left = run.resumeAt - now();
     if (!scaleLive() && source.signal().since > SIGNAL_PAUSE) {
@@ -329,10 +335,11 @@ function readout() {
     pulling: !paused && ph.phase === 'pull',
     word: lead ? 'Ready' : paused ? 'Paused' : { countdown: 'Ready', pull: 'Pull', rest: 'Rest', swap: 'Swap', break: 'Rest', done: 'Done' }[ph.phase === 'rest' && ph.swap ? 'swap' : ph.phase],
     secs: lead ? Math.max(1, Math.ceil(run.resumeAt - now())) : paused || ph.phase === 'done' ? '' : ph.phase === 'break' ? clock(ph.remaining) : Math.max(1, Math.ceil(ph.remaining)),
-    cue: paused && !lead ? (!live ? (source.mode === 'none' ? 'The scale is not connected.' : sig.off ? 'The scale is off. Turn it on to carry on.' : 'No signal. Press the button on the scale to wake it.') : run.quiet ? 'The scale is back.' : run.why || '')
-      : ph.phase === 'countdown' ? 'Hands off the scale.'
-        : run.misses >= o.missLimit / 2 ? `${run.misses} missed in a row. The session ends at ${o.missLimit}.`
-          : swap,
+    cue: paused && !lead ? (!live ? (source.mode === 'none' ? 'The scale is not connected.' : sig.off ? 'The scale is off. Turn it on to carry on.' : 'No signal. Press the button on the scale to wake it.') : run.why || '')
+      : lead && run.back ? 'The scale is back. Carrying on.'
+        : ph.phase === 'countdown' ? 'Hands off the scale.'
+          : run.misses >= o.missLimit / 2 ? `${run.misses} missed in a row. The session ends at ${o.missLimit}.`
+            : swap,
     hand: HAND[ph.hand] || '',
     setNo: o.sets > 1 ? ` Set ${plan.blocks[ph.block].set + 1} of ${o.sets}` : '',
     left: clock(plan.total - Math.max(0, el)),

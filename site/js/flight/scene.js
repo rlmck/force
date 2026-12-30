@@ -1,7 +1,7 @@
 // The flight, drawn in WebGL2 with no libraries or image files: faceted land, a painted sky, weather, your bird,
 // the birds that join you, and a camera that sweeps from one view to the next.
 // What the bird and the air do comes from the live force. See places.js for the world and birds.js for the birds.
-import { arcFlight, arcWave } from '../core.js';
+import { arcFlight, arcWave, followForce } from '../core.js';
 import { SPEED, CLIMB, journey, ground, pathZ, pathFloor, smooth, mix3, hash, n2, PLACES } from './places.js';
 import { BIRDS, BIRD_KEYS, birdMesh } from './birds.js';
 
@@ -104,19 +104,31 @@ void main() { vP = aPos + uOff; vC = aCol; vY = aPos.y; gl_Position = uVP * vec4
   `${FLAT_N}in vec3 vP; flat in vec3 vC; in float vY; out vec4 o;
 void main() {
   vec3 n = facet(vP);
-  vec3 c = vC * (1.0 - 0.35 * smoothstep(1.6, 0.0, vY));
-  o = vec4(hazed(lit(c, n), vP), 1.0);
+  n = normalize(mix(n, vec3(0.0, 1.0, 0.0), 0.75 * smoothstep(140.0, 460.0, length(vP)))); // soft far hills, no saw teeth
+  vec3 c = lit(vC * (1.0 - 0.3 * smoothstep(1.6, 0.0, vY)), n);
+  float lap = 0.28 + 0.16 * sin(uTime * 0.8 + vY * 2.0);
+  c = mix(c, uSky2, 0.5 * smoothstep(lap, lap - 0.16, vY)); // the edge of the water, lapping
+  o = vec4(hazed(c, vP), 1.0);
 }`],
 
   prop: [`layout(location=0) in vec3 aPos; layout(location=1) in vec4 aCol; layout(location=2) in vec4 iPos; layout(location=3) in vec4 iTint;
-uniform mat4 uVP; uniform vec3 uOff; uniform vec2 uSway; out vec3 vP; flat out vec4 vC;
+uniform mat4 uVP; uniform vec3 uOff, uBird; uniform vec2 uWorld; uniform vec4 uSway; out vec3 vP; flat out vec4 vC;
 void main() {
   float c = cos(iTint.w), s = sin(iTint.w);
   vec3 p = vec3(aPos.x * c - aPos.z * s, aPos.y, aPos.x * s + aPos.z * c) * iPos.w;
-  float bend = aPos.y * aPos.y * iPos.w * step(aCol.a, 0.5);
-  float gust = uSway.x + uSway.y * sin(uTime * (1.5 + uSway.x * 6.0) + iPos.x * 0.13 + iPos.z * 0.09);
-  p.x += bend * gust;
-  p.y -= bend * abs(gust) * 0.25;
+  // Each plant sways at its own pace. Gusts roll over the land, and the bird's wake stirs only what it passes.
+  // uSway: wind, wake, how far the gusts have travelled, sway clock. The last two are added up on the way, so a
+  // change of wind never makes the trees jump.
+  float bend = aPos.y * aPos.y * (iPos.w < 3.0 ? iPos.w : 2.6 + iPos.w * 0.13) * step(aCol.a, 0.5);
+  float own = hash2(iPos.xz + 3.0);
+  float gust = noise((iPos.xz + uWorld) * 0.028 + vec2(uSway.z * 0.03, own * 0.4));
+  float beat = uSway.w * (0.75 + 0.6 * own) + own * 40.0;
+  float wake = uSway.y * smoothstep(38.0, 4.0, distance(iPos.xyz + uOff, uBird));
+  float lean = uSway.x * (0.25 + 1.5 * gust) + wake;
+  float rock = (0.012 + 0.25 * lean) * (sin(beat) + 0.35 * sin(beat * 2.3 + 1.0));
+  p.x += bend * (lean + rock);
+  p.z += bend * (0.012 + 0.2 * lean) * sin(beat * 0.8 + 2.0);
+  p.y -= bend * lean * 0.2;
   vP = p + iPos.xyz + uOff;
   vC = vec4(aCol.a > 0.5 ? aCol.rgb : aCol.rgb * iTint.rgb, aCol.a);
   gl_Position = uVP * vec4(vP, 1.0);
@@ -138,22 +150,27 @@ void main() {
   float dist = length(vP);
   vec2 w = vP.xz + uCam.xz;
   float calm = 1.0 / (1.0 + dist * 0.012);
-  float a = noise(w * vec2(0.10, 0.42) + vec2(uTime * 0.25, uTime * 0.1));
-  float b = noise(w * vec2(0.34, 1.3) - vec2(uTime * 0.3, uTime * 0.2));
-  vec3 n = normalize(vec3((a - 0.5) * 0.1 * calm, 1.0, ((b - 0.5) * 0.2 + (a - 0.5) * 0.12) * calm));
+  // The same ripples in every direction: seen low over the water they flatten into bands by themselves, whichever way
+  // the camera turns. (Ripples stretched along the flight looked like streaks of wind once the view swung round.)
+  float a = noise(w * 0.3 + vec2(uTime * 0.16, uTime * 0.07));
+  float b = noise(w * 0.95 - vec2(uTime * 0.17, uTime * 0.23));
+  vec3 n = normalize(vec3(((a - 0.5) * 0.05 + (b - 0.5) * 0.05) * calm, 1.0, ((b - 0.5) * 0.06 + (a - 0.5) * 0.05) * calm));
   float fres = pow(1.0 - max(dot(-d, n), 0.0), 3.0);
   vec3 c = mix(uWater1, uWater0, 0.18 + 0.5 * fres);
   vec3 r = reflect(d, n);
   r.y = abs(r.y);
   c = mix(c, skyTone(r), 0.25 + 0.55 * fres);
-  // Paper-cut wave crests, and the sun's path as broken dashes.
-  float crest = smoothstep(0.8, 0.83, noise(w * vec2(0.055, 0.3) + vec2(uTime * 0.12, 0.0)) * 0.7 + b * 0.3 + 0.06 * uPull);
-  c = mix(c, uWater0 * 1.12, crest * 0.4 * calm);
+  // The sun's path as broken dashes.
+  // Cut-paper ripples in two close tones.
+  float cut = a * 0.6 + b * 0.4;
+  c = mix(c, mix(uWater0, skyTone(r), 0.4), 0.3 * smoothstep(0.55, 0.58, cut) * smoothstep(0.004, 0.02, calm));
+  c = mix(c, uWater1, 0.16 * smoothstep(0.4, 0.37, cut) * smoothstep(0.004, 0.02, calm));
   vec2 sd = normalize(uSun.xz), fd = normalize(d.xz);
   float along = max(dot(sd, fd), 0.0);
   float path = smoothstep(0.985 - 0.03 * (1.0 - uSun.y), 1.0, along);
-  float dash = smoothstep(0.56, 0.6, noise(vec2(dot(w, vec2(-sd.y, sd.x)) * 0.16, dot(w, sd) * 0.75 - uTime * 0.7)));
-  c += uSunCol * uGlow * path * dash * 0.75;
+  // Fixed to the water, not to the sun: the sun moves between places, and a pattern that turned with it raced across the sea.
+  float dash = smoothstep(0.54, 0.59, noise(w * 0.42 + vec2(uTime * 0.25, -uTime * 0.35)) * 0.62 + b * 0.38);
+  c += uSunCol * uGlow * path * dash * 0.75 * smoothstep(9.0, 34.0, dist);
   o = vec4(hazed(c, vP), 1.0);
 }`],
 
@@ -194,7 +211,7 @@ void main() { gl_Position = uVP * vec4(aPos.xyz, 1.0); gl_PointSize = clamp(aPos
   `in vec4 vC; out vec4 o; void main() { float r = length(gl_PointCoord - 0.5) * 2.0; float a = (smoothstep(0.34, 0.2, r) * 0.9 + pow(max(1.0 - r, 0.0), 2.4) * 0.55) * vC.a; o = vec4(vC.rgb * a, a * 0.35); }`],
 
   // Rain, snow and motes wrap round the camera in a box, so a few hundred are enough. No buffers: places come from the vertex number.
-  fall: [`uniform mat4 uVP; uniform vec3 uCamBox, uVel; uniform vec4 uBox; uniform float uCount, uPx; uniform int uKind; out float vA; out float vR;
+  fall: [`uniform mat4 uVP; uniform vec3 uCamBox, uVel, uRush; uniform vec4 uBox; uniform float uCount, uPx; uniform int uKind; out float vA; out float vR;
 void main() {
   float id = uKind == 0 ? floor(float(gl_VertexID) / 2.0) : float(gl_VertexID);
   vec3 s = vec3(hash1(id + 0.5), hash1(id * 1.7 + 3.1), hash1(id * 2.3 + 7.7));
@@ -205,7 +222,7 @@ void main() {
   float dist = length(p);
   vA = smoothstep(uBox.x * 0.5, uBox.x * 0.32, dist) * smoothstep(0.8, 3.0, dist);
   vR = hash1(id + 21.0);
-  if (uKind == 0 && (gl_VertexID & 1) == 1) { p += uVel * z * 0.035; vA *= 0.1; }
+  if (uKind == 0 && (gl_VertexID & 1) == 1) { p -= (uVel * z - uRush) * 0.03; vA *= 0.08; }
   gl_Position = uVP * vec4(p, 1.0);
   gl_PointSize = clamp((uKind == 1 ? 0.11 : 0.16) * (0.5 + vR) * uPx / gl_Position.w, 1.5, 40.0);
 }`, `in float vA; in float vR; out vec4 o; uniform vec4 uCol; uniform int uKind;
@@ -334,6 +351,7 @@ function landColour(key, x, d, h, slope) {
     if (h < 26) g = mix3(g, [0.72, 0.78, 0.92], 0.35 * n2(x / 30, d / 30, 83));
   } else if (key === 'edge') steep = smooth(0.6, 0.95, slope);
   else if (key === 'sea') { steep = smooth(0.6, 1, slope); if (h < 13) steep = 1; }
+  steep *= 1 - 0.85 * smooth(200, 380, Math.abs(d)); // far hills in one tone: facets of rock out there read as saw teeth
   const c = mix3(g, P.rock, steep);
   return c.map((v) => v * grain);
 }
@@ -511,7 +529,12 @@ export class FlightScene {
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.landIndex);
     gl.bindVertexArray(null);
 
-    // Trees, sheep, houses: where they stand depends only on the world, so they are the same every time.
+    return { c, vao, buf, props: null };
+  }
+  /** Trees, sheep, houses: where they stand depends only on the world, so they are the same every time. */
+  _grow(c) {
+    const { gl, trip } = this;
+    const x0 = c * CHUNK;
     const lists = {};
     let seed = c * 1000 + 1;
     const rnd = () => hash(seed++, 5);
@@ -534,7 +557,7 @@ export class FlightScene {
         }
       }
     }
-    const props = Object.entries(lists).map(([mesh, data]) => {
+    return Object.entries(lists).map(([mesh, data]) => {
       const pv = gl.createVertexArray();
       gl.bindVertexArray(pv);
       gl.bindBuffer(gl.ARRAY_BUFFER, this.props[mesh].buf);
@@ -544,13 +567,12 @@ export class FlightScene {
       gl.bindVertexArray(null);
       return { vao: pv, buf: ib, count: this.props[mesh].count, n: data.length / 8, small: ['tuft', 'rock', 'sheep'].includes(mesh) };
     });
-    return { c, vao, buf, props };
   }
   _drop(ch) {
     const { gl } = this;
     gl.deleteVertexArray(ch.vao);
     gl.deleteBuffer(ch.buf);
-    for (const p of ch.props) { gl.deleteVertexArray(p.vao); gl.deleteBuffer(p.buf); }
+    for (const p of ch.props || []) { gl.deleteVertexArray(p.vao); gl.deleteBuffer(p.buf); }
     this.chunks.delete(ch.c);
   }
   /** Keep strips from behind the camera to the haze. Builds one a frame, or all of them after a jump. */
@@ -564,6 +586,8 @@ export class FlightScene {
     missing.sort((a, b) => Math.abs(a - here) - Math.abs(b - here));
     const many = missing.length > 4;
     for (const c of many ? missing : missing.slice(0, 1)) this.chunks.set(c, this._chunk(c));
+    // What grows on a new strip waits for the next frame, so neither frame runs long.
+    for (const ch of this.chunks.values()) if (!ch.props && (many || !missing.length)) { ch.props = this._grow(ch.c); if (!many) break; }
   }
 
   // ---- birds -------------------------------------------------------------------------------------------------
@@ -664,14 +688,16 @@ export class FlightScene {
     dt = clamp(dt, 0, 0.25);
     this.clock += dt;
     this.resize();
-    // Readings come about 6 times a second: ease between them quickly enough to feel live.
-    this.pull += (Math.max(0, force || 0) / target - this.pull) * ease(dt, 0.09);
+    this.live = followForce(this.live || { h: 0, v: 0 }, force, dt);
+    this.pull = this.live.h / target;
     const pull = Math.min(2, this.pull);
     const over = smooth(1.15, 1.7, this.pull);
-    this.flight = frozen ? { h: this.flight.h + (0.35 - this.flight.h) * ease(dt, 1.2), v: 0 } : arcFlight(this.flight, force, target, this.plan.protocol, dt);
+    this.flight = frozen ? { h: this.flight.h, v: 0 } : arcFlight(this.flight, force, target, this.plan.protocol, dt);
     // Mostly the smooth climb, plus a little that answers the scale at once.
-    const height = Math.max(-0.08, this.flight.h + 0.12 * (Math.min(1.7, pull) - this.flight.h));
+    // Paused: everyone stays at the height they were.
+    const height = frozen && this.height != null ? this.height : Math.max(-0.08, this.flight.h + 0.12 * (Math.min(1.7, pull) - this.flight.h));
     this.height = height;
+    this.held = (this.held || 0) + ((frozen ? 1 : 0) - (this.held || 0)) * ease(dt, 0.8);
     this.calm = (this.calm ?? calm) + (calm - (this.calm ?? calm)) * ease(dt, 2.2);
 
     const m = (this.mood = trip.mood(el));
@@ -713,7 +739,7 @@ export class FlightScene {
     const cam = [this.anchor[0] - Math.sin(a) * Math.cos(e) * dist, this.anchor[1] + Math.sin(e) * dist, this.anchor[2] + Math.cos(a) * Math.cos(e) * dist];
     cam[1] = Math.max(cam[1], Math.max(0, ground(trip, cam[0], cam[2]), ground(trip, cam[0] + 5, cam[2])) + 2.2);
     this.cam = cam;
-    this._view(cam, aim, S.fov * (1 + 0.05 * Math.min(1.5, pull)) * (aspect < 1 ? 1.2 : 1), aspect);
+    this._view(cam, aim, S.fov * (1 + 0.012 * this.surge) * (aspect < 1 ? 1.2 : 1), aspect);
     this.bird = [bx, by, bz];
 
     // Where the bird has been, for the silk and for the birds behind.
@@ -739,11 +765,16 @@ export class FlightScene {
       gl.drawElements(gl.TRIANGLES, this.landCount, gl.UNSIGNED_SHORT, 0);
     }
     u = this._use('prop');
-    const wind = m.wind * 0.05 + 0.1 * Math.min(1.7, pull) + over * 0.08;
-    gl.uniform2f(u.uSway, wind, 0.02 + wind * 0.35);
+    const w = m.wind + 0.5 * m.rain;
+    this.wake = (this.wake || 0) + ((frozen ? 0 : Math.min(1.6, pull)) - (this.wake || 0)) * ease(dt, 0.9);
+    this.gusts = (this.gusts || 0) + dt * (4 + 10 * w);
+    this.rock = (this.rock || 0) + dt * (0.9 + 0.8 * w);
+    gl.uniform4f(u.uSway, 0.03 + 0.11 * w, 0.09 * this.wake, this.gusts, this.rock);
+    gl.uniform3fv(u.uBird, rel(this.bird));
     for (const ch of this.chunks.values()) {
-      if (!this._seen(ch.c)) continue;
+      if (!ch.props || !this._seen(ch.c)) continue;
       gl.uniform3f(u.uOff, ch.c * CHUNK - cam[0], -cam[1], -cam[2]);
+      gl.uniform2f(u.uWorld, (ch.c * CHUNK) % 6144, 0);
       const far = ch.c * CHUNK - cam[0] > 260; // too small to see from here
       for (const p of ch.props) if (!far || !p.small) { gl.bindVertexArray(p.vao); gl.drawArraysInstanced(gl.TRIANGLES, 0, p.count, p.n); }
     }
@@ -764,7 +795,7 @@ export class FlightScene {
     gl.depthMask(false);
     this._silk(el, m, over, frozen);
     this._lights(el, m, frozen, dt);
-    this._weather(m, pull, over, dt);
+    this._weather(m, pull, over, dt, frozen);
     gl.depthMask(true);
     gl.depthFunc(gl.LESS);
     gl.bindVertexArray(null);
@@ -825,7 +856,7 @@ export class FlightScene {
       const inn = smooth(0, 6, this.clock - b.born);
       const s = this._back(el, 0.1 + rank * 0.15);
       const w = (q, r) => Math.sin(this.clock * q + b.seed * r);
-      const p = [s.x - 0.5 * w(0.5, 2) - (1 - inn) * 45, s.y + 0.55 * w(0.8, 1.9) + rank * 0.25 - (1 - inn) * 4, s.z + side * (2.7 + rank * 1.5) + 0.5 * w(0.43, 3.1) + side * (1 - inn) * 16];
+      const p = [s.x - 0.5 * w(0.5, 2) - (1 - inn) * 45, lerp(s.y, this.bird[1], this.held) + 0.55 * w(0.8, 1.9) + rank * 0.25 - (1 - inn) * 4, s.z + side * (2.7 + rank * 1.5) + 0.5 * w(0.43, 3.1) + side * (1 - inn) * 16];
       this._bird(u, b, frozen ? 0.4 : Math.max(s.pull, (1 - inn) * 0.9), rel(p), { pitch: s.pitch, roll: s.roll + 0.06 * w(0.6, 1), yaw: s.yaw, size: 1.55, fade: 0.05 + 0.6 * (1 - inn) ** 3 }, dt);
     }
   }
@@ -915,10 +946,11 @@ export class FlightScene {
     gl.drawArrays(gl.POINTS, 0, n);
   }
 
-  _weather(m, pull, over, dt) {
+  _weather(m, pull, over, dt, frozen) {
     const { gl, cam } = this;
     // The wind blows back past the bird, harder as you pull. Its travel is added up so changes never jump.
-    this.blown = (this.blown || 0) + dt * (2 + 5 * m.wind + 9 * Math.min(1.6, pull) + 8 * over);
+    const rush = 1 + 3 * m.wind + 4 * Math.min(1.6, pull) + 3 * over;
+    this.blown = (this.blown || 0) + dt * rush;
     gl.bindVertexArray(this.empty);
     const fall = (kind, amount, count, box, vel, drift, col) => {
       if (amount < 0.02) return;
@@ -927,6 +959,7 @@ export class FlightScene {
       gl.uniform3f(u.uCamBox, cam[0] % box[0] + drift, cam[1] % box[1], cam[2] % box[2]);
       gl.uniform4f(u.uBox, ...box, this.clock);
       gl.uniform3fv(u.uVel, vel);
+      gl.uniform3f(u.uRush, rush + (frozen ? 0 : SPEED), 0, 0); // drops streak the way they cross the view
       gl.uniform1f(u.uPx, this.px);
       gl.uniform4f(u.uCol, ...col);
       const n = Math.round(count * amount);
@@ -934,7 +967,7 @@ export class FlightScene {
     };
     const d = this.blown;
     const wrap = (box) => d % box;
-    fall(0, m.rain, 900, [44, 30, 44], [-3, -24, 1], wrap(44), [...mix3(m.silk, m.sky[2], 0.3), 0.5]);
+    fall(0, m.rain, 900, [44, 30, 44], [-3, -24, 1], wrap(44), [...mix3(m.silk, m.sky[2], 0.3), 0.42 * smooth(0, 0.6, m.rain)]);
     fall(1, m.snow, 900, [46, 30, 46], [0, -1.9, 0], wrap(46), [1, 1, 1, 0.95]);
     fall(2, m.motes, 150, [40, 22, 40], [0, 0.25, 0], wrap(40) * 0.999, [...(m.night > 0.4 ? [0.85, 1, 0.5] : mix3(m.sunCol, [1, 1, 1], 0.3)), 0.95]);
   }

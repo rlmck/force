@@ -1,7 +1,7 @@
 // Force — pure analysis functions. No DOM, no browser APIs: everything here runs in Node tests too.
 // Times are in seconds, forces in kg. Sample arrays are [[t, f], ...] sorted by t.
 
-export const APP_VERSION = '1.22.0';
+export const APP_VERSION = '1.22.1';
 export const KG_TO_N = 9.80665;
 
 // ---------------------------------------------------------------------------------------------
@@ -1252,6 +1252,14 @@ export function glideStep({ h, v }, goal, w, dt) {
   const b = v + w * a;
   const e = Math.exp(-w * dt);
   return { h: goal + (a + b * dt) * e, v: (b - w * (a + b * dt)) * e };
+}
+/**
+ * Live force for moving things on screen: readings come about 6 times a second, so follow them as a soft spring instead of
+ * stepping. About 0.2 s behind, and never jumps in speed. Only for show: counting uses the raw readings.
+ */
+export function followForce({ h, v }, force, dt) {
+  const s = glideStep({ h, v }, Math.max(0, force || 0), 10, dt);
+  return s.h < 0 ? { h: 0, v: 0 } : s;
 }
 /** Height the flight heads for at `force`: in proportion up to 1 at the target, then flattening off (never past 1.6), so pulling too hard shows without leaving the screen. */
 export const arcLift = (force, target) => {

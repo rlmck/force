@@ -4,7 +4,7 @@ import { now, source } from '../source.js';
 import { settings } from '../store.js';
 import { h, icon, forceU, force, unit } from '../ui.js';
 import { unlockAudio } from '../audio.js';
-import { arcPlan } from '../core.js';
+import { arcPlan, followForce } from '../core.js';
 import { FlightScene } from '../flight/scene.js';
 import { FlightSound } from '../flight/sound.js';
 import { BIRDS, BIRD_KEYS } from '../flight/birds.js';
@@ -98,7 +98,7 @@ export function flightView(view, { run, readout, buttons, onLost }) {
   const left = h('b');
   const signal = h('div', { class: 'stale-ind' });
   const story = h('div', { class: 'fl-story' }, h('b'), h('span'));
-  const num = h('b');
+  const num = h('b', {}, force(0));
   const fill = h('i');
   const meter = h('div', { class: 'fl-meter' }, fill, h('u', { style: `left:${o.countPct / METER * 100}%` }), h('s', { style: `left:${100 / METER * 100}%` }));
   const tally = h('span');
@@ -139,24 +139,32 @@ export function flightView(view, { run, readout, buttons, onLost }) {
   let raf;
   let last = now();
   let lastEl = null;
+  let ahead = 0; // s the world is ahead of the session, after a lost signal took the session back to its last reading
   let place = null;
   let heard = 0;
-  let shownKg = 0;
-  const frame = () => {
+  let bar = { h: 0, v: 0 }; // the live force, smoothed for the eye
+  let shown = 0; // the number on screen
+  let numbered = 0;
+  const frame = (stamp) => {
     raf = requestAnimationFrame(frame);
     const r = readout();
     if (!r) return;
     const t = now();
     const dt = t - last;
     last = t;
-    if (lastEl != null && Math.abs(r.el - lastEl) > 3) { // skipped a rest: cut to the new spot behind a short fade
+    if (lastEl != null && r.el - lastEl > 3) { // skipped a rest: cut to the new spot behind a short fade
       canvas.getAnimations?.().forEach((a) => a.cancel());
       canvas.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 900, easing: 'ease-out' });
     }
+    // Going back a few seconds: don't pull the bird backwards. It flies a little slower until the session catches up.
+    if (lastEl != null && r.el < lastEl - 0.3 && lastEl - r.el < 12) ahead += lastEl - r.el;
+    else if (!r.paused) ahead = Math.max(0, ahead - dt * 0.35);
     lastEl = r.el;
+    // Place the world by the frame's own time, not by when this code happened to run, or the ground judders.
+    const el = ahead + r.el + (r.paused || stamp == null ? 0 : Math.max(-0.05, Math.min(0, stamp / 1000 - now())));
     const kg = Math.max(0, source.value ?? 0);
     const frozen = r.paused;
-    scene.render({ el: r.el, dt, force: frozen ? 0 : kg, target: o.target, frozen, calm: r.ph.phase === 'countdown' || (r.ph.phase === 'break' && r.ph.remaining > 6) ? 1 : 0 });
+    scene.render({ el, dt, force: frozen ? 0 : kg, target: o.target, frozen, calm: r.ph.phase === 'countdown' || (r.ph.phase === 'break' && r.ph.remaining > 6) ? 1 : 0 });
 
     const stop = scene.trip.at(Math.max(0, r.el));
     const here = stop.f > 0.5 ? stop.keyB : stop.keyA;
@@ -168,10 +176,11 @@ export function flightView(view, { run, readout, buttons, onLost }) {
       if (who) tell(`A ${BIRDS[who].name.toLowerCase()} joins you`, scene.flock > 1 ? `${scene.flock} birds are flying with you.` : 'You are not alone up here.', 6);
     }
     if (storyUntil && t > storyUntil) { story.classList.remove('in'); storyUntil = 0; }
+    bar = followForce(bar, kg, dt);
     if (t - heard > 0.06) {
       heard = t;
       hear();
-      sound?.update({ m: scene.mood, key: here, pull: kg / o.target, paused: frozen });
+      sound?.update({ m: scene.mood, key: here, pull: bar.h / o.target, paused: frozen });
     }
 
     word.textContent = r.word;
@@ -182,11 +191,14 @@ export function flightView(view, { run, readout, buttons, onLost }) {
     left.textContent = r.left;
     signal.className = `stale-ind ${r.sig.state}`;
     signal.textContent = r.sig.state === 'live' ? '' : r.sigText;
-    shownKg += (kg - shownKg) * (1 - Math.exp(-dt / 0.07));
-    num.textContent = force(kg < 0.05 ? 0 : kg);
-    fill.style.transform = `scaleX(${Math.min(1, (shownKg / o.target) / (METER / 100)).toFixed(4)})`;
-    meter.classList.toggle('in', kg >= (o.target * o.countPct) / 100);
-    meter.classList.toggle('high', kg > (o.target * o.heavyPct) / 100);
+    if (t - numbered > 0.1 && Math.abs(bar.h - shown) > 0.06) { // a hair of give, so a steady pull doesn't flicker between two tenths
+      numbered = t;
+      shown = bar.h < 0.08 ? 0 : bar.h;
+      num.textContent = force(shown);
+    }
+    fill.style.transform = `scaleX(${Math.min(1, (bar.h / o.target) / (METER / 100)).toFixed(4)})`;
+    meter.classList.toggle('in', bar.h >= (o.target * o.countPct) / 100);
+    meter.classList.toggle('high', bar.h > (o.target * o.heavyPct) / 100);
     tally.textContent = `of ${forceU(o.target)} · ${run.counted}/${plan.pulls} pulls`;
     view.classList.toggle('held', r.paused && !r.lead);
     buttons.update(r);

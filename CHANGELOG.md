@@ -2,6 +2,14 @@
 
 `APP_VERSION` (core.js) and `package.json` follow the release. `VERSION` in `site/sw.js` gets a `-n` suffix that is bumped on every deploy.
 
+## 1.22.1 (sw `force-1.22.1-1`)
+
+- **Smoother flight**: the live bar and number at the bottom, the bird and the sound now glide between the scale's readings (about 6 a second) instead of stepping. The ground also moves more evenly. Counting still uses the raw readings.
+- **Lost signal**: ARC now waits 5 s before it pauses, not 3, and carries on by itself 3 s after the scale comes back. A pause you pressed stays paused.
+- **Trees and grass** no longer jump in the wind. Each sways at its own pace, gusts roll across the land, and only what the bird passes is stirred by its pull.
+- **Sea and rain**: the glints on the water no longer race sideways where the sea turns into land (the pattern was turning with the sun). New ripples, a lapping beach, and rain that slants the way you fly.
+- **Pause** holds your bird and its companions at the height they were.
+
 ## 1.22.0 (sw `force-1.22.0-1`)
 
 - **ARC endurance is a flight.** Choose a bird (barn owl, crow, robin, wood pigeon, kingfisher, puffin, red kite or peregrine) and fly from the sea cliffs at first light to a lake at night, through rain, sun, snow and wind. The bird follows the live pull: light, on target or too hard all show, and letting go glides. The camera sweeps to a new view with each place, or about every 5 minutes, and other birds join as you go.

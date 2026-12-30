@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { arcPlan, arcLift, arcFlight, arcWave, glideStep, arcSpeeds } from '../site/js/core.js';
+import { arcPlan, arcLift, arcFlight, arcWave, glideStep, arcSpeeds, followForce } from '../site/js/core.js';
 import { PLACES, SPEED, CLIMB, journey, ground, pathFloor, pathZ } from '../site/js/flight/places.js';
 import { BIRDS, BIRD_KEYS, birdMesh } from '../site/js/flight/birds.js';
 
@@ -18,6 +18,25 @@ test('the glide does not depend on the frame rate', () => {
   assert.ok(fly(60, 7) > 0.9, 'up by the end of the pull');
   const s = glideStep({ h: 1, v: 0 }, 0, arcSpeeds({ work: 7, rest: 3 }).down, 10);
   assert.ok(Math.abs(s.h) < 0.05, 'a long frame settles instead of overshooting');
+});
+
+test('the live bar glides between readings that come 6 times a second', () => {
+  // A steady ramp to 5 kg over 1 s, read every 1/6 s and drawn at 60 frames a second.
+  let s = { h: 0, v: 0 };
+  let last = 0;
+  let biggest = 0;
+  let caught = null;
+  for (let f = 1; f <= 150; f++) {
+    const t = f / 60;
+    s = followForce(s, Math.min(5, (Math.floor(t * 6) / 6) * 5), 1 / 60);
+    biggest = Math.max(biggest, Math.abs(s.v - last)); // change of speed from one frame to the next
+    last = s.v;
+    if (caught == null && s.h > 4.5) caught = t;
+  }
+  assert.ok(biggest < 1.6, `speed jumps by ${biggest.toFixed(2)} kg/s`);
+  assert.ok(caught < 1.35, `reaches 90 % at ${caught} s`);
+  assert.ok(Math.abs(s.h - 5) < 0.01);
+  assert.equal(followForce({ h: 0, v: 0 }, -2, 0.1).h, 0);
 });
 
 test('the guide line rises for pulls, falls for rests and never jumps', () => {
