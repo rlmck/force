@@ -7,8 +7,9 @@
 - **ARC endurance** (Train): long, easy repeaters at a target you set in 0.1 kg steps. Choose the time, pull and rest length, sets and hands; 20 min of 7 s on, 3 s off by default. Runs full screen in landscape with soft pull and rest sounds, can be paused, and pauses itself after 3 s without a reading (the lost time doesn't count as missed, and you can't resume until the scale is back). A pull counts from 60 % of the target. Missed pulls are fine; 10 in a row end the session. Sessions are saved to History with a bar per pull, and export to JSON and CSV. Small Pause and Tare buttons on the session screen. This is the plain version: the game comes next.
 - **No more old versions**: the app checks for a new release each time you come back to it and every 2 minutes, then reloads itself into it. It never does this during a session, and asks first if the scale is connected.
 
-## 1.20.0 (sw `force-1.20.0-1`)
+## 1.20.0 (sw `force-1.20.0-2`)
 
+- **Scale off**: after 10 s without a reading, the top-right chip stops counting and says "Scale off: turn it on". The Pull screen adds that there is no need to connect again.
 - **Force Routes removed**: Ross scrapped the climbing game (21 Dec 2026). `/game/`, its tests and the Portland map tools are gone; the training app is unchanged. Versions 1.7.0 to 1.19.0 below were game releases, kept here as history.
 
 ## 1.19.0 (sw `force-1.19.0-1`)

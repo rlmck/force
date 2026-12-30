@@ -17,6 +17,7 @@ export function detectSupport() {
 
 const now = () => performance.now() / 1000;
 const LOG_MAX = 30000;
+const OFF_AFTER = 10; // seconds of silence before we say the scale is off; shorter gaps can be a passing signal drop
 
 class ForceSource extends EventTarget {
   constructor() {
@@ -78,12 +79,12 @@ class ForceSource extends EventTarget {
     return { ...rateStats(this.times, t, windowS), steady: steadyFor(this.times, t, 1.5) };
   }
 
-  /** none | waiting | live | stale (>1 s) | lost (>3 s) */
+  /** none | waiting | live | stale (>1 s) | lost (>3 s; `off` is true once the silence passes 10 s) */
   signal() {
     if (this.mode === 'none') return { state: 'none' };
     if (!this.times.length) return { state: 'waiting' };
     const since = now() - this.times[this.times.length - 1];
-    return { state: since > 3 ? 'lost' : since > 1 ? 'stale' : 'live', since };
+    return { state: since > 3 ? 'lost' : since > 1 ? 'stale' : 'live', since, off: since > OFF_AFTER };
   }
 
   _set(patch) {

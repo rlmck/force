@@ -344,7 +344,7 @@ function runView(view) {
     secs.textContent = lead ? Math.max(1, Math.ceil(run.resumeAt - now())) : paused || ph.phase === 'done' ? '' : ph.phase === 'break' ? clock(ph.remaining) : Math.max(1, Math.ceil(ph.remaining));
     const swap = ph.phase === 'break' && ph.hand !== 'B' ? `Next: ${HAND[ph.hand].toLowerCase()}.` : '';
     const live = scaleLive();
-    cue.textContent = paused && !lead ? (!live ? (source.mode === 'none' ? 'The scale is not connected.' : 'No signal. Press the button on the scale to wake it.') : run.quiet ? 'The scale is back.' : run.why || '')
+    cue.textContent = paused && !lead ? (!live ? (source.mode === 'none' ? 'The scale is not connected.' : source.signal().off ? 'The scale is off. Turn it on to carry on.' : 'No signal. Press the button on the scale to wake it.') : run.quiet ? 'The scale is back.' : run.why || '')
       : ph.phase === 'countdown' ? 'Hands off the scale.'
         : run.misses >= o.missLimit / 2 ? `${run.misses} missed in a row. The session ends at ${o.missLimit}.`
           : swap;
