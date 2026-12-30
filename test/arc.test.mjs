@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ARC_DEFAULTS, arcOptions, arcPlan, arcPhaseAt, arcCues, arcCounts, arcSilent, analyzeArc, arcBlockAt, arcBlockCounts, arcBlockStep, arcBlockTargets, recordsToCSV } from '../site/js/core.js';
+import { ARC_DEFAULTS, arcOptions, arcPlan, arcPhaseAt, arcCues, arcCounts, arcMisses, arcSilent, analyzeArc, arcBlockAt, arcBlockCounts, arcBlockStep, arcBlockTargets, recordsToCSV } from '../site/js/core.js';
 import { runSimulatedArc } from '../tools/sim-arc.mjs';
 
 const close = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg ?? ''} expected ${b} ± ${tol}, got ${a}`);
@@ -109,6 +109,16 @@ test('a dropout during a pull is not a miss', () => {
   // Really not pulling, with a normal signal or a short gap: a miss.
   assert.ok(!arcSilent(read(-1, 8, 0), 0, 7));
   assert.ok(!arcSilent([...read(-1, 2, 0), ...read(5, 8, 0)], 0, 7));
+});
+
+test('missed pulls in a row: a counted pull or a resume clears them, a lost signal does not', () => {
+  assert.equal(arcMisses([]), 0);
+  assert.equal(arcMisses([true, false, false, false]), 3);
+  assert.equal(arcMisses([false, false, true]), 0);
+  assert.equal(arcMisses([true, false, null, false]), 2, 'lost pulls are skipped over, not counted');
+  assert.equal(arcMisses([false, false, false, false, false], 5), 0, 'forgiven on resume');
+  assert.equal(arcMisses([false, false, false, false, false, false], 5), 1);
+  assert.deepEqual([arcOptions().missWarn, arcOptions().missLimit], [3, 5]);
 });
 
 test('simulated session: skipped pulls are missed, the rest count, for each hand mode', () => {

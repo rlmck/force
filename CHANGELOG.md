@@ -2,6 +2,10 @@
 
 `APP_VERSION` (core.js) and `package.json` follow the release. `VERSION` in `site/sw.js` gets a `-n` suffix that is bumped on every deploy.
 
+## 1.25.1 (sw `force-1.25.1-1`)
+
+- **Missed pulls pause ARC, not end it**: from three missed in a row the screen counts down, and at five the session pauses until you resume. One pull that counts clears the count, and so does resuming. It used to end the session after ten.
+
 ## 1.25.0 (sw `force-1.25.0-1`)
 
 - **Low and close**: the birds now skim the water and the ground (about 2.5 m up on a glide, 8.5 m on target) and thread between trees, boulders and sea stacks in every place, with their shadows below them. The others tuck in where it is tight. Trees are planted clear of the bird and the camera, so nothing blocks the view.
