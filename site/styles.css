@@ -37,7 +37,8 @@
 }
 
 * { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; background: var(--bg); }
+/* No pinch or double-tap zoom of the page, so it feels like an app. The ARC chart does its own pinch from pointer events. */
+html { -webkit-text-size-adjust: 100%; background: var(--bg); touch-action: pan-x pan-y; }
 body {
   margin: 0;
   min-height: 100dvh;
