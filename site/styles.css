@@ -850,3 +850,38 @@ textarea.field { resize: vertical; min-height: 80px; font: inherit; }
   .fl-way { flex: 1 0 100%; max-width: none; height: 20px; margin: 0 0 8px; }
   .arc-flight > .fl-story { bottom: 32%; max-width: 80%; }
 }
+
+/* ---------- Train, hand by hand ---------- */
+.hand-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.hand-card { --tone: var(--muted); min-width: 0; min-height: 142px; padding: 12px 16px; display: grid; grid-template-rows: 1fr auto auto auto; gap: 3px; justify-items: start; text-align: left; border-radius: var(--r-lg); border: 1px solid var(--line); background: var(--surface); transition: transform 0.12s ease; }
+.hand-card:active { transform: scale(0.98); }
+.hand-card.rehab { --tone: var(--ok); border-color: var(--ok); background: #1b2a24; }
+.hand-card.strength { --tone: #b49cff; border-color: #b49cff; background: #28253a; }
+.hand-name { font-size: 15px; font-weight: 600; }
+.hand-card b { font: 700 32px/1.05 var(--font-display); color: var(--tone); }
+.hand-kg { font: 600 21px/1.1 var(--font-display); font-variant-numeric: tabular-nums; }
+.hand-card small { font-size: 13px; line-height: 1.25; color: #a9adb3; }
+.hand-start { margin: 12px 0; }
+.screen-train { padding-bottom: 0; }
+.screen-train .screen-head { padding-bottom: 10px; }
+.hands-head h1 { font-size: 30px; }
+.hand-start p { text-align: center; padding: 14px 0; }
+.mode-head { margin: 0 0 8px; font-size: 14px; color: var(--muted); }
+.mode-list.compact { gap: 8px; }
+.mode-list.compact .mode-card { grid-template-columns: 42px 1fr auto; min-height: 62px; padding: 8px 14px; border-radius: var(--r-md); }
+.mode-list.compact .mode-icon { width: 42px; height: 42px; border-radius: 12px; }
+.mode-list.compact .mode-text b { font-size: 21px; }
+.mode-list.compact .mode-text small { font-size: 13px; }
+.hand-sheet { display: grid; gap: 14px; margin: 4px 0 6px; }
+.hand-sheet .segmented button { font-size: 14px; padding: 0 4px; line-height: 1.15; }
+.hand-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.hand-row small { display: block; font-size: 13px; color: var(--muted); }
+.hand-field { display: grid; gap: 6px; }
+.hands-steps { list-style: none; margin: 14px 0; padding: 0; display: grid; gap: 5px; }
+.hands-steps li { display: grid; grid-template-columns: 10px 1fr auto; gap: 12px; align-items: center; color: var(--muted); font-size: 15px; }
+.hands-steps li::before { content: ''; width: 10px; height: 10px; border-radius: 50%; background: var(--ok); }
+.hands-steps li.strength::before { background: #b49cff; }
+.hands-steps li.next { color: var(--chalk); font-weight: 600; }
+.hands-next.rehab { background: #1b2a24; border-color: rgba(98, 214, 158, 0.4); }
+.hands-next.strength { background: #28253a; border-color: rgba(180, 156, 255, 0.4); }
+.hands-links { display: flex; justify-content: space-between; gap: 12px; }

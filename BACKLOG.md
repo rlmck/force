@@ -25,6 +25,7 @@ From README → "First session with the real scale" and PROTOCOL.md:
 - [ ] A full 24-rep CF test: data-quality rating and per-rep coverage
 - [ ] ARC flight on Ross's phone: smoothness and battery over a full session, full-screen landscape, and sound levels on headphones (only checked in a desktop browser and by measuring levels)
 - [ ] A full rehab session at a low target: band hit rate and overshoot tone behave sensibly
+- [ ] A left rehab + right strength session on the real scale (1.26.0): swapping hands between sets, and whether 3 ladders in the rests feels right (only run with the simulator, shortened)
 
 ## Ideas
 

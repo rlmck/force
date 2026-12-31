@@ -8,7 +8,7 @@ import { mountCF, cfRunning, recoverInterrupted } from './screens/cf.js';
 import { mountRehab, mountRehabSession, rehabRunning, recoverRehab } from './screens/rehab.js';
 import { mountHistory, mountResult, mountSession } from './screens/history.js';
 import { mountSettings, mountDebug, mountSetup } from './screens/settings.js';
-import { mountTrain } from './screens/train.js';
+import { mountTrain, mountPlans } from './screens/train.js';
 import { mountStrength, mountStrengthSession, strengthRunning, recoverStrength } from './screens/strength.js';
 import { mountArc, mountArcSession, arcRunning, recoverArc } from './screens/arc.js';
 
@@ -135,9 +135,9 @@ function route() {
   main.replaceChildren();
   main.scrollTop = 0;
   window.scrollTo(0, 0);
-  const tab = { warmup: 'train', cf: 'train', arc: 'train', rehab: 'train', strength: 'train', result: 'history', session: 'history', 'rehab-session': 'history', 'arc-session': 'history', 'strength-session': 'history', debug: 'settings', setup: 'settings' }[name] || name;
+  const tab = { plans: 'train', warmup: 'train', cf: 'train', arc: 'train', rehab: 'train', strength: 'train', result: 'history', session: 'history', 'rehab-session': 'history', 'arc-session': 'history', 'strength-session': 'history', debug: 'settings', setup: 'settings' }[name] || name;
   tabbar.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t.dataset.tab === tab));
-  const screens = { train: mountTrain, warmup: mountWarmup, pull: mountPull, cf: mountCF, arc: mountArc, 'arc-session': mountArcSession, rehab: mountRehab, 'rehab-session': mountRehabSession, strength: mountStrength, 'strength-session': mountStrengthSession, history: mountHistory, settings: mountSettings, result: mountResult, session: mountSession, debug: mountDebug, setup: mountSetup };
+  const screens = { train: mountTrain, plans: mountPlans, warmup: mountWarmup, pull: mountPull, cf: mountCF, arc: mountArc, 'arc-session': mountArcSession, rehab: mountRehab, 'rehab-session': mountRehabSession, strength: mountStrength, 'strength-session': mountStrengthSession, history: mountHistory, settings: mountSettings, result: mountResult, session: mountSession, debug: mountDebug, setup: mountSetup };
   const mount = screens[name] || mountPull;
   const view = h('section', { class: `screen screen-${name}` });
   main.append(view);
@@ -149,7 +149,7 @@ window.addEventListener('hashchange', route);
 // The history stack is kept at [base, screen]: in-app moves replace the screen entry (nav() in ui.js, and tab and
 // link clicks below). Android back pops to base; we put the screen entry back and go to its parent instead.
 // On Pull (the top) back leaves the app.
-const PARENT = { train: '#pull', history: '#pull', settings: '#pull', warmup: '#train', cf: '#train', arc: '#train', rehab: '#train', strength: '#train', result: '#history', session: '#history', 'rehab-session': '#history', 'arc-session': '#history', 'strength-session': '#history', debug: '#settings', setup: '#settings' };
+const PARENT = { train: '#pull', history: '#pull', settings: '#pull', plans: '#train', warmup: '#train', cf: '#train', arc: '#train', rehab: '#plans', strength: '#plans', result: '#history', session: '#history', 'rehab-session': '#history', 'arc-session': '#history', 'strength-session': '#history', debug: '#settings', setup: '#settings' };
 function parentOf(hash) {
   const [name, arg] = (hash || '#pull').slice(1).split('/');
   if ((name === 'rehab' || name === 'strength') && arg) return `#${name}`; // block page, new block, finished run → mode home

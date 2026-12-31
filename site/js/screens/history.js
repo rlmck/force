@@ -1,4 +1,4 @@
-import { analyzeArc, analyzeCF, recordsToCSV, APP_VERSION, QUALITY_RULES, asymmetry } from '../core.js';
+import { analyzeArc, analyzeCF, recordsToCSV, APP_VERSION, QUALITY_RULES, asymmetry, handsTitle } from '../core.js';
 import { settings, db } from '../store.js';
 import { h, icon, force, forceU, unit, pct, dateTime, toast, confirmSheet, infoButton, drawRepChart, drawTrace, shareFile, sparkline, nav } from '../ui.js';
 
@@ -89,7 +89,7 @@ function rehabItem(r) {
   return h('a', { class: 'h-item', href: `#rehab-session/${r.id}` },
     h('div', { class: 'h-kind rehab' }, 'Rehab'),
     h('div', { class: 'h-main' },
-      h('div', { class: 'h-title' }, r.single ? 'Single rehab session' : r.meta?.name || r.meta?.finger || 'Rehab', statusTag),
+      h('div', { class: 'h-title' }, r.strength ? handsTitle(r.meta.hand, r.strength.hand) : r.single ? 'Single rehab session' : r.meta?.name || r.meta?.finger || 'Rehab', statusTag),
       h('div', { class: 'h-sub' }, [time, r.single ? null : `session ${(r.sessionIndex ?? 0) + 1}`, r.week != null ? `week ${r.week + 1}` : null, r.meta?.finger].filter(Boolean).join(', '))),
     h('div', { class: 'h-value' }, h('span', {}, force(r.target), h('small', {}, ` ${unit()}`)),
       h('span', { class: 'muted small' }, res?.maxPain != null ? `pain ${res.maxPain}/10` : 'target')));

@@ -183,6 +183,19 @@ A single session runs one session's ladders (choose 3, 4 or 5 ladders, or 3 with
 
 The app does not change the load during the block. Each session logs pulls done per grip and hand. The load can be changed on the block page before a session; the change is kept for the rest of the block. A session counts if at least one pull was done.
 
+## Hand by hand
+
+Train gives each hand strength, rehab or rest, and `handsPlan` in `core.js` makes one session of it. Everything here is **Inferred**: it combines the Max strength and Rehab protocols without changing the sets of either.
+
+- **Rehab on one hand, strength on the other**: the usual rehab warm-up set and working sets, with one 3-6-9 ladder (3, 6 and 9 s, 30 s between pulls, 78 s in all) on the other hand after each working set. The ladder fits inside the injured hand's 3 min rest. Each hand has its own rest clock (3 min after a working set or a ladder), so neither rest is cut short. Ladders beyond the three rehab sets come at the end, 3 min apart. About 14 minutes with 3 ladders.
+- **Strength only**: ladders on one hand with 3 min between them, or left then right with the shared rest used in Max strength. When one hand has more ladders, the extra ones are 3 min apart.
+- **Rehab is one hand at a time.** Choosing it for the second hand sets the first to rest.
+- **Ladders**: 3 to 5 on one grip (the range of weeks 1 to 3 of the strength block). The load stays as set. It starts from the latest load test for that grip and hand, else the Pull max rule in Max strength, else 10 kg.
+- **First rehab target**: the plan's own target, else 20 % of the other hand's best pull in the last 30 days, else 2 kg.
+- **4-week plan**: with it on, sessions count towards that hand's newest unfinished rehab block, or start one. Progression, spacing and the pause after repeated sharp pain are the Rehab rules below. Without it the session is a single one. When a block ends the switch goes off.
+- **Sharp pain** ends the whole session, the other hand's ladders included.
+- These ladders don't count towards a max strength block, and don't use the "+ 1 kg" rule in Rehab, 5a. That rule still applies to sessions started from a rehab block's own page.
+
 ## Rehab
 
 The Rehab tab runs stage 4 ("progressive rehab") of the five-stage rehab in *The Rock Climber's Training Manual* (Anderson). Page numbers are the book's. Rows marked **Inferred** are judgement calls, not from the book; they can be changed in Settings → Rehab, and each session saves the values it used. Every number is in the frozen `REHAB_DEFAULTS` object in `core.js`.

@@ -17,6 +17,7 @@ const DEFAULTS = {
   strength: {}, // overrides for STRENGTH_INFERRED
   warmupGrip: 'half', // key of WARMUP_GRIPS
   warmup: {}, // overrides for WARMUP_INFERRED (pull and rest length)
+  hands: {}, // what each hand does on Train: { L, R } (handsSetup in core.js)
   arc: {}, // last used ARC setup (arcOptions)
   arcBlock: null, // ARC training block: { id, startDate, weeks, base, step, done, on } (arcBlockAt)
 };
@@ -43,6 +44,9 @@ export const settings = (() => {
     strengthOptions: () => strengthOptions(data.strength || {}),
     setStrength(k, v) {
       this.set('strength', { ...(data.strength || {}), [k]: v });
+    },
+    setHand(hand, change) {
+      this.set('hands', { ...(data.hands || {}), [hand]: { ...(data.hands?.[hand] || {}), ...change } });
     },
     arcOptions: () => arcOptions(data.arc || {}),
     setArc(k, v) {

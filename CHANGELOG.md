@@ -2,6 +2,13 @@
 
 `APP_VERSION` (core.js) and `package.json` follow the release. `VERSION` in `site/sw.js` gets a `-n` suffix that is bumped on every deploy.
 
+## 1.26.0 (sw `force-1.26.0-1`)
+
+- **Train, hand by hand**: Train opens with a card for each hand. Tap one to give it strength, rehab or rest, set the load, and press Start. Rehab on one hand and strength on the other run as one session: a 3-6-9 ladder in each 3 min rehab rest, about 14 minutes in all.
+- **One hand alone**: strength on just the left or just the right, with 3 min between ladders. It was only "left then right" or both hands before.
+- **4-week rehab plan is a switch** on the rehab hand. Your sessions then count towards it and the target moves by itself. If you already have a rehab plan for that hand, Train picks it up.
+- The full rehab and max strength pages, with their calendars, and the load test are under "Plans and load test".
+
 ## 1.25.2 (sw `force-1.25.2-1`)
 
 - **No page zoom**: pinching or double-tapping no longer zooms the whole app. Pinch still zooms the chart of every reading in an ARC session.

@@ -1,7 +1,7 @@
 // Force — pure analysis functions. No DOM, no browser APIs: everything here runs in Node tests too.
 // Times are in seconds, forces in kg. Sample arrays are [[t, f], ...] sorted by t.
 
-export const APP_VERSION = '1.25.2';
+export const APP_VERSION = '1.26.0';
 export const KG_TO_N = 9.80665;
 
 // ---------------------------------------------------------------------------------------------
@@ -894,7 +894,8 @@ function withRests(items, hands, o) {
   items.forEach((it, i) => {
     const next = items[i + 1];
     if (!next) return (it.restAfter = 0);
-    it.restAfter = hands === 'B' ? o.ladderRest : Math.max(o.switchRest, Math.round((o.ladderRest - ladderLength(next.protocol)) / 2 / 5) * 5);
+    // The same hand again (one hand alone, or the other hand has finished its ladders) needs the full rest.
+    it.restAfter = hands === 'B' || next.hand === it.hand ? o.ladderRest : Math.max(o.switchRest, Math.round((o.ladderRest - ladderLength(next.protocol)) / 2 / 5) * 5);
   });
   return items;
 }
@@ -1011,6 +1012,83 @@ export function otherHandNext(target, sets = [], opts = {}) {
   if (hit < (planned * OTHER_HAND.dropPct) / 100) return { action: 'drop', target: Math.max(o.minTarget, roundHalf(target - OTHER_HAND.raise)), ...base };
   return { action: 'repeat', target, ...base };
 }
+
+// ---- Train, hand by hand: each hand gets strength, rehab or rest, in one session (see METHODS.md → Hand by hand) ----
+// Everything here is Inferred: it only combines the two protocols, it changes neither.
+export const HAND_JOBS = Object.freeze({ strength: 'Strength', rehab: 'Rehab', rest: 'Rest' });
+export const HAND_GRIPS = Object.freeze(['Half crimp', 'Open hand', 'Full crimp']);
+export const HANDS_DEFAULTS = Object.freeze({
+  minLadders: 3, // week 1 of the strength block, and one per rehab set
+  maxLadders: 5, // week 3, the most in the strength block
+  load: 10, // kg: first ladder load when there is no Pull max or load test to go by
+  rehab: 2, // kg: first rehab target when the other hand has no recent max ("extremely low load", p. 182)
+});
+const HAND_NAME = { L: 'Left', R: 'Right' };
+
+
+/** The saved choices per hand, made safe: { L, R } of { job, load, ladders, grip, rehab, plan }. load, rehab, plan: null = not set yet. */
+export function handsSetup(raw) {
+  const kg = (x, min) => (Number.isFinite(x) && x >= min ? Math.min(300, x) : null);
+  const one = (h = {}) => ({
+    job: HAND_JOBS[h?.job] ? h.job : 'rest',
+    load: kg(h?.load, STRENGTH_DEFAULTS.minTarget),
+    ladders: Math.min(HANDS_DEFAULTS.maxLadders, Math.max(HANDS_DEFAULTS.minLadders, Math.round(h?.ladders) || HANDS_DEFAULTS.minLadders)),
+    grip: HAND_GRIPS.includes(h?.grip) ? h.grip : HAND_GRIPS[0],
+    rehab: kg(h?.rehab, REHAB_DEFAULTS.minTarget),
+    plan: typeof h?.plan === 'boolean' ? h.plan : null,
+  });
+  const out = { L: one(raw?.L), R: one(raw?.R) };
+  if (out.L.job === 'rehab' && out.R.job === 'rehab') out.R.job = 'rest'; // rehab is one hand at a time
+  return out;
+}
+
+/**
+ * One session from what each hand does. setup: handsSetup() output with load / rehab filled in.
+ * Returns { mode: 'rehab' | 'strength' | null, hand (injured), other (hand doing ladders beside it), items, seconds }.
+ *  - rehab: the usual warm-up set and working sets. With strength on the other hand, one ladder follows each working set,
+ *    inside that hand's 3 min rest; ladders left over come at the end. `ownRest` is the rest that hand needs after the item,
+ *    so each hand keeps its own full rest whatever the other one does.
+ *  - strength only: ladders, left then right, with `restAfter` as in strengthPlan.
+ */
+export function handsPlan(setup, { rehab: rOver = {}, strength: sOver = {} } = {}) {
+  const ro = rehabOptions(rOver);
+  const so = strengthOptions(sOver);
+  const hand = ['L', 'R'].find((x) => setup[x].job === 'rehab') || null;
+  const strong = ['L', 'R'].filter((x) => setup[x].job === 'strength');
+  const ladder = (x, k, grip = 0) => {
+    const s = setup[x];
+    const protocol = ladderProtocol(so.hangs, so);
+    return { grip, gripName: s.grip, set: k, sets: s.ladders, hand: x, reps: protocol.reps, target: Math.max(so.minTarget, s.load), protocol };
+  };
+  if (hand) {
+    const other = strong[0] || null;
+    const target = Math.max(ro.minTarget, setup[hand].rehab);
+    const rehabItem = (kind, reps, kg, label, ownRest) => ({ kind, hand, reps, target: kg, protocol: { ...ro.protocol, reps }, label: `${HAND_NAME[hand]} · ${label}`, ownRest });
+    const items = [rehabItem('warmup', ro.warmupReps, Math.max(ro.minTarget / 2, Math.round(target * ro.warmupPct * 10) / 1000), 'warm-up set', ro.warmupRest)];
+    const ladders = other ? setup[other].ladders : 0;
+    for (let k = 0; k < Math.max(ro.workSets, ladders); k++) {
+      if (k < ro.workSets) items.push(rehabItem('work', ro.protocol.reps, target, `set ${k + 1} of ${ro.workSets}`, ro.setRest));
+      if (k < ladders) items.push({ ...ladder(other, k), kind: 'other', label: `${HAND_NAME[other]} · ladder ${k + 1} of ${ladders}`, ownRest: so.ladderRest });
+    }
+    let t = 0;
+    const ready = { L: 0, R: 0 };
+    for (const it of items) {
+      t = Math.max(t, ready[it.hand]) + ro.countdown + ladderLength(it.protocol);
+      ready[it.hand] = t + it.ownRest;
+    }
+    return { mode: 'rehab', hand, other, items, seconds: t };
+  }
+  if (!strong.length) return { mode: null, hand: null, other: null, items: [], seconds: 0 };
+  const names = [...new Set(strong.map((x) => setup[x].grip))];
+  const items = [];
+  for (let k = 0; k < Math.max(...strong.map((x) => setup[x].ladders)); k++) for (const x of strong) if (k < setup[x].ladders) items.push(ladder(x, k, names.indexOf(setup[x].grip)));
+  withRests(items, strong.join(''), so);
+  return { mode: 'strength', hand: null, other: null, items, seconds: strengthSessionLength(items, so) };
+}
+
+/** 'Left rehab + right strength', from the injured hand and the hand doing ladders (or null). */
+export const handsTitle = (hand, other = null) => `${HAND_NAME[hand]} rehab${other ? ` + ${HAND_NAME[other].toLowerCase()} strength` : ''}`;
+
 
 /**
  * Per grip and hand: hangs done out of hangs planned. The load stays the same through the block (add ladders before
